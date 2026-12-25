@@ -1449,7 +1449,7 @@ function render(){
   if (g.won) drawWin();
 }
 function frame(now){
-  const dt=Math.min(.09,(now-last)/1000); // low-fps machines keep real-time speed last=now;
+  const dt=Math.min(.09,(now-last)/1000); last=now; // low-fps machines keep real-time speed
   if (g.started && !g.mapOpen && !g.won) handleEvents(stepGame(g,dt,inputVec()));
   else if (g.started) g.t+=dt;
   render();
