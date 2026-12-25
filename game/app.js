@@ -1,4 +1,6 @@
-// SALTROAD app: a voxel 3D salt sea seen in centred third person behind the courier.
+// SALTROAD app: a voxel 3D shallow brine ocean seen in centred third person behind the courier.
+// The sea returned, but it is salt water: white salt islands and causeways cross a
+// turquoise brine ocean, while sweet water still lives only at the oasis and well.
 // Custom software voxel renderer on canvas 2D (no library, no network): terrain columns,
 // cube-built towns, oasis palms, a red-sail sand boat and voxel people, with fog and
 // directional shading. Gameplay rules live in world.js; this file renders and drives input.
@@ -11,7 +13,7 @@ const keys = {}, mouse = { x: W/2, y: H/2, down:false };
 let last = performance.now(), audio = null;
 // Camera: over-the-shoulder third person. yaw = heading the camera looks along (world angle,
 // x east / y south), smoothed toward travel direction; mouse drag orbits it by hand.
-let camYaw = -0.6, camYawTarget = -0.6, camPitch = 0.38;
+let camYaw = -0.6, camYawTarget = -0.6, camPitch = 0.38, camDist = 0, camFocal = 760;
 const crystals = scatter(4242, 90, 60), tufts = scatter(991, 110, 50), cracks = scatter(1234, 260, 40), rocks = scatter(5150, 70, 60);
 const pans = scatter(777, 90, 90); // coloured salt pans off the road: free-roam detail, not corridor walls
 const pools = scatter(31337, 34, 220), ruins = scatter(2718, 15, 260),
@@ -34,7 +36,7 @@ function handleEvents(ev){
     if (e === 'rose'){ toast('Salt rose collected  +5 shells'); beep(880, .18); }
     if (e === 'storm-warning'){ toast('The Saltspire bell rings — white storm coming!'); beep(392, .5, 'triangle'); }
     if (e === 'storm-start'){ toast('SALT STORM — shelter at a landmark!'); beep(196, .8, 'sawtooth'); }
-    if (e === 'storm-end'){ toast('The storm has passed. The road is white and quiet.'); beep(523, .4); }
+    if (e === 'storm-end'){ toast('The storm has passed. The brine is calm and bright.'); beep(523, .4); }
     if (e === 'parched'){ toast('PARCHED — you drag until you drink at water'); beep(233, .5, 'triangle'); }
   }
 }
@@ -44,7 +46,7 @@ function doInteract(){
   g.dialog = e === 'talk' ? g.dialog : null;
   if (e === 'filled'){ toast('Jars filled with sweet water'); beep(659, .25); }
   if (e === 'delivered'){ toast('Water delivered — the town drinks tonight'); beep(784, .35); }
-  if (e === 'board-boat'){ toast('Aboard the red sail — WASD to sail the salt'); beep(440, .2, 'triangle'); }
+  if (e === 'board-boat'){ toast('Aboard the red sail — WASD to sail the brine'); beep(440, .2, 'triangle'); }
   if (e === 'leave-boat') toast('On foot again');
   if (e === 'drink'){ toast('You drink deep. Thirst restored.'); beep(587, .2); }
   if (e === 'won'){ toast('Route complete — every town has water'); beep(1046, .7); }
@@ -53,7 +55,7 @@ addEventListener('keydown', e => {
   keys[e.key.toLowerCase()] = true;
   if (['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase())) e.preventDefault();
   if (!g.started && (e.key === 'Enter' || e.key === ' ')){ g.started = true; beep(523, .2); }
-  else if (e.key.toLowerCase() === 'e') doInteract();
+  else if (e.key.toLowerCase() === 'e'){ if (g.dialog) g.dialog = null; else doInteract(); }
   else if (e.key.toLowerCase() === 'm') g.mapOpen = !g.mapOpen;
   else if (e.key.toLowerCase() === 'r' && g.won) location.reload();
 });
@@ -66,6 +68,7 @@ cv.addEventListener('mousedown', () => mouse.down = true);
 addEventListener('mouseup', () => mouse.down = false);
 cv.addEventListener('click', () => {
   if (!g.started){ g.started = true; return; }
+  if (g.dialog){ g.dialog = null; return; } // visual-novel box: click to continue
   // Route marker: ground point ahead of the courier, steered by where the mouse sits.
   const body = g.mode==='sail' ? g.boat : g.player;
   const fx = Math.cos(camYaw), fy = Math.sin(camYaw), rx = -fy, ry = fx;
@@ -82,7 +85,7 @@ function inputVec(){
   const fx = Math.cos(camYaw), fy = Math.sin(camYaw), rx = -fy, ry = fx;
   let x = fx*fwd + rx*side, y = fy*fwd + ry*side;
   const m = Math.hypot(x, y); if (m > 1){ x/=m; y/=m; }
-  return { x, y, sprint: !!keys.shift };
+  return { x, y, sprint: !!keys.shift, trim: !!keys.shift && g.mode==='sail' };
 }
 // ---------- colour helpers ----------
 function rgb(hex){ const n = parseInt(hex.slice(1), 16); return [n>>16 & 255, n>>8 & 255, n & 255]; }
@@ -105,23 +108,29 @@ function roadDist(x, y){
   return best;
 }
 function groundH(x, y){
-  let h = noise(x/620, y/620)*105 + noise(x/230, y/230)*38 - 34;
-  h += Math.abs(noise(x/900+4, y/900+1)-0.5) * 115;      // long salt ridges
+  // A broad, shallow brine ocean: almost flat, with low voxel swells and shoals.
+  let h = -30 + noise(x/520, y/520)*13 + noise(x/190, y/190)*5;
+  h += Math.max(0, noise(x/880+4, y/880+1)-0.66) * 46;      // pale salt shoals
   const dunes = landmark('dunes'), dd = Math.hypot(x-dunes.x, y-dunes.y);
-  if (dd < 950) h += (1-dd/950) * 185;
+  if (dd < 950) h = Math.max(h, -18 + (1-dd/950) * 150);    // amber glass island
   const gate = landmark('gate'), gd = Math.hypot(x-gate.x, y-gate.y);
-  if (gd < 760) h += (1-gd/760) * 125;
+  if (gd < 760) h = Math.max(h, -14 + (1-gd/760) * 105);    // red rock island
   const chapel = landmark('chapel'), cd = Math.hypot(x-chapel.x, y-chapel.y);
-  if (cd < 620) h += (1-cd/620) * 80;                     // chapel terrace
+  if (cd < 620) h = Math.max(h, -10 + (1-cd/620) * 72);     // chapel island
   for (const l of LANDMARKS){
     const d = Math.hypot(x-l.x, y-l.y);
-    if (d < 430){ const t = Math.max(0, (d-200)/230); h = 8*(1-t) + h*t; }
+    if (d < 560){
+      const island = 58*Math.pow(Math.max(0,1-d/560),1.28) - 20;
+      h = Math.max(h, island);                                // white salt island plateau
+    }
   }
-  // Roads are graded flat so the physical road reads as a cut through the relief.
+  // The old road survives as a narrow white salt causeway just above the brine.
   const rd = roadDist(x, y);
-  if (rd < 150){ const t = Math.max(0, (rd-70)/80); h = 14*(1-t) + h*t; }
-  // Quantise into voxel steps so the land reads as stacked terraces.
-  return Math.round(h/22)*22;
+  if (rd < 150){
+    const t = Math.max(0, (rd-64)/86);
+    h = Math.max(h, 24*(1-t) - 10*t);
+  }
+  return Math.round(h/8)*8;
 }
 // ---------- 3D projection ----------
 let CAM = null;
@@ -134,7 +143,7 @@ function setupCamera(){
   let d = camYawTarget - camYaw;
   while (d > Math.PI) d -= Math.PI*2; while (d < -Math.PI) d += Math.PI*2;
   camYaw += d * 0.06;
-  const dist = g.mode==='sail' ? 990 : 770;
+  const dist = camDist || (g.mode==='sail' ? 905 : 770);
   const fx = Math.cos(camYaw), fy = Math.sin(camYaw);
   const gz = groundH(body.x, body.y);
   // Centred third person: courier/boat whole in the middle-lower frame,
@@ -143,7 +152,7 @@ function setupCamera(){
   CAM = {
     x: body.x - fx*dist - fy*side, y: body.y - fy*dist + fx*side,
     z: gz + dist*Math.tan(camPitch) + 70,
-    fx, fy, rx: -fy, ry: fx, focal: 760, horizon: H*0.345,
+    fx, fy, rx: -fy, ry: fx, focal: camFocal, horizon: H*0.365,
     body, gz,
   };
 }
@@ -217,15 +226,15 @@ function addItem(x, y, fn, fogScale, outline){
 }
 function drawSky(){
   const { warm, night } = dayMix();
-  let top = mix([86,164,214], [24,28,72], night), mid = mix([178,222,238], [70,66,110], night);
+  let top = mix([30,102,178], [24,28,72], night), mid = mix([96,186,226], [70,66,110], night);
   let low = mix([250,228,178], [120,84,84], night);
   low = mix(low, [255,150,84], warm*0.55); mid = mix(mid, [255,190,130], warm*0.3);
-  FOG = mix(low, [226,238,240], g.storm.phase==='storm' ? 0.72 : 0.42);
+  FOG = mix(low, [174,226,228], g.storm.phase==='storm' ? 0.66 : 0.46);
   LIGHT = 1 - night*0.45;
   const grad = ctx.createLinearGradient(0,0,0,H);
   grad.addColorStop(0, css(top)); grad.addColorStop(0.42, css(mid));
   grad.addColorStop(0.58, css(low)); grad.addColorStop(0.62, css(FOG));
-  grad.addColorStop(1, css(mix(FOG, [214,170,110], 0.45)));
+  grad.addColorStop(1, css(mix(FOG, [8,105,132], 0.58)));
   ctx.fillStyle = grad; ctx.fillRect(0,0,W,H);
   // sun / moon disc, placed by time of day against camera heading
   const ang = g.dayT*Math.PI*2;
@@ -243,48 +252,52 @@ function drawSky(){
     ctx.fillStyle = night>0.4 ? '#e8efff' : '#fff3c4'; ctx.fill();
   }
   // soft rounded clouds drifting (not cube rafts)
-  for (let i=0;i<9;i++){
-    const cxp = ((i*431 + g.t*7) % (W+420)) - 210, cyp = 52 + (i%4)*42;
-    ctx.fillStyle = 'rgba(255,255,255,' + (0.55-night*0.28) + ')';
+  for (let i=0;i<6;i++){
+    const cxp = ((i*431 + g.t*7) % (W+420)) - 210, cyp = 34 + (i%3)*30;
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.3-night*0.16) + ')';
     for (let j=0;j<5;j++){ ctx.beginPath();
-      ctx.ellipse(cxp + j*36 - 70, cyp + Math.sin(j*1.7+i)*7, 52-j*4, 17-(j%2)*3, 0, 0, 7); ctx.fill(); }
+      ctx.ellipse(cxp + j*36 - 70, cyp + Math.sin(j*1.7+i)*6, 46-j*4, 13-(j%2)*3, 0, 0, 7); ctx.fill(); }
   }
 }
 function terrainColor(x, y, h){
-  for (const l of LANDMARKS) if (l.kind==='water'){
-    const d = Math.hypot(x-l.x, y-l.y);
-    if (d < 250) return d < 195 ? '#00a8b5' : '#eef6ea';
-  }
   const rd = roadDist(x,y);
-  if (rd < 40) return '#2e3d4d';            // charcoal-slate road: value far from pale salt
-  if (rd < 78) return '#e6d7b8';            // worn sandy shoulder, blends into the salt
-  const biome = noise(x/1050+21, y/1050+8);
-  if (biome > 0.74) return hash2(Math.round(x/230),Math.round(y/230)) > 0.5 ? '#f0d2bc' : '#e6bda4'; // rose pan country
-  if (biome < 0.24) return hash2(Math.round(x/230),Math.round(y/230)) > 0.5 ? '#d7e6d2' : '#c2d8c0'; // mint brine country
-  if (biome > 0.58 && biome < 0.66) return '#f4e7c8'; // cracked white pan belt
+  let nearest = 1e9, waterNear = 1e9;
+  for (const l of LANDMARKS){
+    const d = Math.hypot(x-l.x, y-l.y);
+    nearest = Math.min(nearest, d);
+    if (l.kind==='water') waterNear = Math.min(waterNear, d);
+  }
+  // Sweet-water springs glow inside their white salt islands.
+  if (waterNear < 250) return waterNear < 188 ? '#00c2d8' : '#f7fbf0';
+  // Causeway: bone-white salt spine with a dark wet edge, readable over blue water.
+  if (rd < 42) return '#fff7df';
+  if (rd < 76) return '#174b5c';
+  // Island shores: white salt crust, then a foam lace line before open brine.
+  if (nearest < 292) return hash2(Math.round(x/115),Math.round(y/115)) > 0.42 ? '#fffaf0' : '#f4ead2';
+  if (nearest < 372) return '#eafbf4';
+  if (nearest < 452) return '#8fe3dc';
   const v = hash2(Math.round(x/115), Math.round(y/115));
-  const pan = noise(x/760+9, y/760+3), grain = noise(x/300+31, y/300+17);
-  // living salt: mineral pans and regional washes, all kept pale so the indigo
-  // courier, dark hull, red sail and charcoal road still separate at a glance.
-  if (pan > 0.80) return v > 0.5 ? '#f0d3c2' : '#e9c4b2';        // rose mineral pan
-  if (pan < 0.10) return v > 0.5 ? '#e2ecdc' : '#d6e4d2';        // mint brine pan
-  if (grain > 0.78) return v > 0.5 ? '#f2ddae' : '#ecd29e';      // gold crust patch
-  if (grain < 0.16) return v > 0.5 ? '#e8dcc8' : '#ddcdb2';      // shaded crust
-  if (h > 150) return v > 0.5 ? '#e3d3b4' : '#d6c29c';
-  if (h > 78) return pan > 0.62 ? '#ecd9b8' : v > 0.5 ? '#f0e0c0' : '#e5d0a8';
-  if (x < 1300) return v > 0.5 ? '#f2ddc4' : '#e9cdb2';           // rose west
-  if (x > 3100) return v > 0.5 ? '#f0dcb0' : '#e6c98f';           // amber east
-  if (y < 900) return v > 0.5 ? '#eed9c8' : '#e2c6b4';            // mauve north
-  if (y > 2300) return v > 0.5 ? '#e9e4c8' : '#dcd8b4';           // pale-olive south
-  return v > 0.62 ? '#f8ecd2' : v > 0.3 ? '#f3e2bc' : '#ecd8ae';
+  const swell = noise(x/640+9, y/640+3), grain = noise(x/260+31, y/260+17);
+  const bloom = noise(x/1050+21, y/1050+8);
+  if (h > 54) return v > 0.5 ? '#f7e7c3' : '#efd9ae';          // dry island crowns
+  if (h > 8) return v > 0.45 ? '#fff6df' : '#f2e7cb';          // salt shoals breaking surface
+  if (bloom > 0.79) return v > 0.5 ? '#e99bb4' : '#d97b9c';    // rose brine bloom, not tropical blue
+  if (bloom < 0.15) return v > 0.5 ? '#69d2b8' : '#45bda8';    // mint algae shallows
+  if (swell > 0.76) return v > 0.48 ? '#35c4cf' : '#20aec4';   // sunlit wave facets
+  if (swell < 0.22) return v > 0.5 ? '#075a7d' : '#064d73';    // deep brine channels
+  if (grain > 0.84) return '#bff7ef';                          // salt foam flecks
+  if (grain < 0.12) return '#0a6d91';
+  return v > 0.62 ? '#0d8cab' : v > 0.3 ? '#087b9d' : '#0a7295';
 }
 function buildTerrain(){
-  const CELL = 122, R = 13;
+  const CELL = 92, R = 17;
   const bx = Math.round(CAM.body.x/CELL), by = Math.round(CAM.body.y/CELL);
   for (let iy = by-R; iy <= by+R; iy++) for (let ix = bx-R; ix <= bx+R; ix++){
     const x = ix*CELL, y = iy*CELL;
     if (x < -200 || y < -200 || x > WORLD.w+200 || y > WORLD.h+200) continue;
-    const h = groundH(x, y);
+    let h = groundH(x, y);
+    const fDepth = (x-CAM.x)*CAM.fx + (y-CAM.y)*CAM.fy;
+    if (fDepth < 720) h = Math.min(h, CAM.gz - 34 + fDepth*0.13); // foreground apron stays below the actor
     addItem(x, y, () => drawBox(x, y, Math.min(h,0)-90, CELL+3, CELL+3, Math.abs(h)+90, terrainColor(x,y,h)), 1.3);
   }
 }
@@ -304,13 +317,13 @@ function buildRoads(){
       if (Math.hypot(x-CAM.body.x,y-CAM.body.y)>2600) continue;
       addItem(x,y,()=>{
         const z=groundH(x,y)+36;
-        const wid=96+34*Math.sin(t*Math.PI*3+a.length)+((i%7===3)?26:0); // road breathes: narrow causeway, wide passing bays
-        groundQuad(x,y,yaw,118,wid+44,z,'rgba(232,216,182,.9)');     // worn sandy verge, not a white ruler edge
+        const wid=58+18*Math.sin(t*Math.PI*3+a.length)+((i%7===3)?16:0); // narrow salt causeway, wide passing bays
+        groundQuad(x,y,yaw,118,wid+36,z,'rgba(234,255,248,.92)');    // salt-foam verge where causeway meets brine
         if (i%2===0){ const ex=Math.cos(yaw+Math.PI/2), ey=Math.sin(yaw+Math.PI/2);
           groundQuad(x+ex*(wid/2+12),y+ey*(wid/2+12),yaw,64,13,z+2,'rgba(255,252,240,.95)');
           groundQuad(x-ex*(wid/2+12),y-ey*(wid/2+12),yaw,64,13,z+2,'rgba(255,252,240,.95)'); } // broken edge stones
-        groundQuad(x,y,yaw,116,wid,z+3,'rgba(38,52,68,.98)');        // charcoal road bed
-        if (i%2===0) groundQuad(x,y,yaw,58,9,z+6,'rgba(255,255,255,.92)'); // dashed centre
+        groundQuad(x,y,yaw,116,wid,z+3,'rgba(255,247,223,.99)');     // bone-white salt causeway
+        if (i%2===0) groundQuad(x,y,yaw,58,10,z+6,'rgba(23,75,92,.92)'); // dark brine centre line
       });
       if (i%3===1) addItem(x,y,()=>{ // chevron painted on the road, pointing along it
         const z=groundH(x,y)+48, c=Math.cos(yaw), sn=Math.sin(yaw);
@@ -329,7 +342,7 @@ function groundShadow(x,y,rx,ry){
   addItem(x,y,()=>{ const q=proj(x+34,y+26,groundH(x,y)+12); if(!q) return;
     const sc=CAM.focal/q[2];
     ctx.beginPath(); ctx.ellipse(q[0],q[1],rx*sc,ry*sc,0,0,7);
-    ctx.fillStyle='rgba(20,18,32,.46)'; ctx.fill(); });
+    ctx.fillStyle='rgba(20,18,32,.26)'; ctx.fill(); });
 }
 function voxelPalm(x, y, s, lean){
   if (Math.hypot(x-CAM.x, y-CAM.y) < 980) return;
@@ -337,16 +350,16 @@ function voxelPalm(x, y, s, lean){
   addItem(x, y, () => {
     for (let i=0;i<5;i++) drawBox(x + lean*i*13*s, y, gz + i*30*s, 20*s, 20*s, 32*s, '#7a4a2b');
     const tx = x + lean*62*s, ty = y, tz = gz + 158*s;
-    for (let i=0;i<7;i++){
-      const a = i/7*Math.PI*2 + 0.4;
-      for (let j=1;j<=3;j++)
-        drawBox(tx + Math.cos(a)*j*34*s, ty + Math.sin(a)*j*34*s, tz - j*j*7*s, 34*s, 34*s, 13*s, j%2 ? '#046a4a' : '#07875f');
+    for (let i=0;i<8;i++){
+      const a = i/8*Math.PI*2 + 0.4;
+      for (let j=1;j<=4;j++)
+        drawBox(tx + Math.cos(a)*j*34*s, ty + Math.sin(a)*j*34*s, tz + (j===1?16:0)*s - j*j*9*s, 34*s, 15*s, 9*s, j%2 ? '#077a5c' : '#0a9a72', a);
     }
-    drawBox(tx, ty, tz-16*s, 26*s, 26*s, 22*s, '#c98a3c');
+    drawBox(tx, ty, tz-14*s, 16*s, 16*s, 16*s, '#a8743c');
   });
 }
 function voxelHouse(x, y, s, wall, roof, yaw){
-  if (Math.hypot(x-CAM.x, y-CAM.y) < 800) return;
+  if (Math.hypot(x-CAM.x, y-CAM.y) < 1080) return;
   const gz = groundH(x,y);
   addItem(x, y, () => {
     drawBox(x, y, gz, 150*s, 130*s, 96*s, wall, yaw);
@@ -419,9 +432,9 @@ function voxelPerson(x, y, s, cloak, walkPhase, yaw, hat, hero, zBase, pose){
       put(30*s, 40*s, gz+150*s, 11*s, 11*s, 16*s, '#ffd400');
     }
     // flowing red scarf behind the neck, animated wave
-    for (let i=0;i<4;i++)
-      put((-20-i*15)*s, (-18-i*11+Math.sin(g.t*6-i*1.2)*6)*s, gz+(118-i*5+Math.sin(g.t*6-i)*4)*s+bob,
-          20*s, 17*s, 11*s, i%2?'#d90429':'#ef476f');
+    for (let i=0;i<5;i++)
+      put((-20-i*16)*s, (-18-i*11+Math.sin(g.t*6-i*1.2)*6)*s, gz+(118-i*5+Math.sin(g.t*6-i)*4)*s+bob,
+          22*s, 18*s, 12*s, i%2?'#d90429':'#ef476f');
     put(3*s, 0, gz+110*s+bob, 36*s, 35*s, 36*s, '#d99a68');          // head
     put(-11*s, 0, gz+122*s+bob, 18*s, 34*s, 28*s, '#2c1a12');        // hair back/sides
     if (!backView){
@@ -430,7 +443,7 @@ function voxelPerson(x, y, s, cloak, walkPhase, yaw, hat, hero, zBase, pose){
     }
     put(14*s, 17*s, gz+112*s+bob, 10*s, 10*s, 10*s, '#b03224');      // scarf knot at neck side
     if (hat !== false){
-      put(2*s, 0, gz+144*s+bob, 78*s, 78*s, 8*s, '#ffe066');         // wide brim
+      put(2*s, 0, gz+144*s+bob, 86*s, 86*s, 8*s, '#ffe066');         // wide brim
       put(2*s, 0, gz+151*s+bob, 38*s, 38*s, 22*s, '#e8a33c');        // crown
       put(2*s, 0, gz+150*s+bob, 41*s, 41*s, 7*s, '#2326b8');         // hat band
     }
@@ -447,15 +460,16 @@ function buildLandmark(l){
       ctx.strokeStyle = l.color; ctx.lineWidth = Math.max(3, 9*sc); ctx.stroke();
       ctx.beginPath(); ctx.ellipse(q[0],q[1],225*sc,70*sc,0,0,7);
       ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = Math.max(1.5, 3*sc); ctx.stroke(); }
-    const fx = x + (l.kind==='tower'||l.kind==='light' ? 150 : 0);
-    drawBox(fx, y-40, gz, 12, 12, 560, '#241a2e');
-    drawBox(fx+64, y-40, gz+492, 120, 10, 58, l.color);
-    drawBox(fx+140, y-40, gz+492, 34, 10, 58, '#ffffff');
-  }, 0.45, 0.5);
+    if (l.kind !== 'water'){
+      const fx = x + (l.kind==='tower'||l.kind==='light' ? 150 : 0);
+      drawBox(fx, y-40, gz, 12, 12, 470, '#241a2e');
+      drawBox(fx+58, y-40, gz+408, 108, 10, 52, l.color);
+      drawBox(fx+126, y-40, gz+408, 30, 10, 52, '#ffffff'); }
+  }, 1.3, 0.5);
   if (l.kind === 'water'){
-    voxelPalm(x-235, y+80, 1.55, 1); voxelPalm(x+245, y+65, 1.4, -1);
-    voxelPalm(x-170, y-170, 1.25, 1); voxelPalm(x+185, y-160, 1.2, -1);
-    voxelPalm(x+40, y+240, 0.95, 1);
+    voxelPalm(x-245, y+85, 1.72, 1); voxelPalm(x+255, y+70, 1.55, -1);
+    voxelPalm(x-180, y-180, 1.38, 1); voxelPalm(x+195, y-170, 1.3, -1);
+    voxelPalm(x+45, y+255, 1.0, 1);
     if (l.id === 'well'){
       for (let i=0;i<5;i++){ const a = i/5*Math.PI*2+0.5, px = x+Math.cos(a)*265, py = y+Math.sin(a)*265;
         addItem(px, py, () => { // ring of red sail tents
@@ -467,7 +481,7 @@ function buildLandmark(l){
     addItem(x, y, () => { // sparkling voxel water surface cubes
       for (let i=0;i<7;i++){
         const a = i*2.4 + g.t*0.35, r = 60 + (i%3)*58;
-        drawBox(x+Math.cos(a)*r, y+Math.sin(a)*r*0.8, 14, 44, 44, 10, l.id==='well' ? (i%2?'#0066cc':'#33aaff') : (i%2?'#00c2b8':'#7ff5e8'));
+        drawBox(x+Math.cos(a)*r, y+Math.sin(a)*r*0.8, 14, 58, 58, 12, l.id==='well' ? (i%2?'#0066cc':'#33aaff') : (i%2?'#00c2b8':'#7ff5e8'));
       }
     });
   } else if (l.kind === 'town'){
@@ -495,7 +509,7 @@ function buildLandmark(l){
              drawBox(x+92, y-40, gz+196, 10, 10, 96, '#241a2e');
              drawBox(x+92, y-40, gz+140, 54, 54, 56, '#2a7fbf'); }
       for (let i=0;i<6;i++) drawBox(x-95+i*38, y+190, groundH(x-95+i*38,y+190), 17, 17, 34, '#2a7fbf');
-    }, 0.85, 0.4);
+    }, 1.35, 0.4);
     voxelPalm(x-300, y+150, 0.85, 1); voxelPalm(x+310, y+140, 0.85, -1);
   } else if (l.kind === 'tower' || l.kind === 'light'){
     addItem(x, y, () => {
@@ -516,7 +530,7 @@ function buildLandmark(l){
           ctx.fillStyle='rgba(120,220,255,.16)'; ctx.fill(); } }
       else { drawBox(x, y, gz+tiers*62+172, 30, 30, 40, '#ffd400'); } // storm bell
       drawBox(x, y+88, gz, 44, 8, 96, '#4a2c1c');                  // door
-    }, 0.32, 0.45);
+    }, 0.9, 0.45);
     voxelHouse(x-215, y+130, 0.75, '#f2dfc2', '#b6543f', 0.35);
     voxelHouse(x+225, y+140, 0.7, '#ecd3ae', '#177e89', -0.35);
   } else if (l.kind === 'gate'){
@@ -526,7 +540,7 @@ function buildLandmark(l){
       drawBox(x, y, gz+496, 560, 170, 64, '#5f0a16');
       drawBox(x, y, gz+560, 430, 135, 48, '#ffd400');
       drawBox(x, y, gz+428, 54, 54, 54, '#ffd400');
-    }, 0.8, 0.4);
+    }, 1.5, 0.4);
     voxelHouse(x-330, y+170, 0.75, '#f2dfc2', '#8f4a34', 0.4);
     voxelHouse(x+335, y+170, 0.75, '#f2dfc2', '#177e89', -0.4);
   } else if (l.kind === 'dunes'){
@@ -539,19 +553,110 @@ function buildLandmark(l){
       for (let i=0;i<6;i++){ const px=x-300+i*125, py=y+((i%2)*170-85);
         drawBox(px, py, groundH(px,py), 34, 34, 230+(i%3)*80, '#00c2b8', i*0.6);
         drawBox(px, py, groundH(px,py)+230+(i%3)*80, 19, 19, 90, '#7ff5e8', i*0.6); }
-    }, 0.5, 0.45);
+    }, 0.95, 0.45);
   }
+}
+
+// THE WHALE RIBS: a colossal beached whale from when this was a sea. Its ribcage
+// arches over the port-oasis road and the courier sails under the bones — the
+// dried sea reads in one frame, before any label or HUD text.
+const WHALE = { x: 1640, y: 2110, yaw: -0.23 };
+function buildWhale(){
+  const { x, y, yaw } = WHALE;
+  if (Math.hypot(x-CAM.body.x, y-CAM.body.y) > 2800) return;
+  const c = Math.cos(yaw), sn = Math.sin(yaw);
+  const gz = groundH(x, y);
+  addItem(x, y, () => {
+    const P = (lx, ly, z) => proj(x + lx*c - ly*sn, y + lx*sn + ly*c, z);
+    const bone = (pts, w) => {
+      for (const [col, ww, dy] of [['rgba(43,32,44,.92)', w+7, 0], ['#f7efdc', w, 0], ['rgba(255,255,255,.85)', Math.max(2,w*0.34), -w*0.22]]){
+        ctx.strokeStyle = col; ctx.lineWidth = ww; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath();
+        pts.forEach((q,i) => { if(!q) return; i ? ctx.lineTo(q[0], q[1]+dy) : ctx.moveTo(q[0], q[1]+dy); });
+        ctx.stroke();
+      }
+      ctx.lineCap = 'butt';
+    };
+    // seven ribs arching over the road, tallest amidships
+    for (let i=0;i<7;i++){
+      const lx = -330 + i*110, tall = 405 - Math.abs(i-3)*46, span = 540 - Math.abs(i-3)*34;
+      const pts = [];
+      for (let j=0;j<=14;j++){
+        const a = j/14*Math.PI;
+        pts.push(P(lx, Math.cos(a)*span/2, gz + 6 + Math.sin(a)*tall));
+      }
+      bone(pts, 13 - Math.abs(i-3)*1.2);
+    }
+    // spine along the rib tops, vertebra knobs, tail fluke bones west
+    const spine = [];
+    for (let i=0;i<=10;i++){ const lx = -370 + i*80;
+      spine.push(P(lx, 0, gz + 420 - Math.abs(i-5)*20)); }
+    bone(spine, 14);
+    for (const side of [-1,1]){ // tail bones fanning west, half-buried
+      const pts = [];
+      for (let j=0;j<=6;j++){ const t=j/6;
+        pts.push(P(-380 - t*160, side*t*130, gz + 250*(1-t)*(1-t) + 8)); }
+      bone(pts, 11);
+    }
+    // skull east: long jaw, dark eye socket, teeth of salt
+    const skull = [P(440,-70,gz+105), P(545,-42,gz+155), P(655,-12,gz+132), P(680,22,gz+84),
+                   P(575,56,gz+48), P(462,58,gz+42)];
+    if (skull.every(q=>q)){
+      ctx.beginPath(); skull.forEach((q,i)=> i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])); ctx.closePath();
+      ctx.fillStyle = '#f3e9d2'; ctx.fill();
+      ctx.strokeStyle = 'rgba(43,32,44,.92)'; ctx.lineWidth = 5; ctx.stroke();
+      const eye = P(515,-4,gz+108);
+      if (eye){ ctx.beginPath(); ctx.ellipse(eye[0],eye[1],8,10,0.3,0,7);
+        ctx.fillStyle = 'rgba(36,26,46,.82)'; ctx.fill(); }
+      bone([P(462,50,gz+36), P(580,42,gz+24), P(678,18,gz+46)], 8); // jaw bone
+      for (let i=0;i<5;i++){ const q = P(545+i*30, 34-i*3, gz+32);
+        if (q){ ctx.beginPath(); ctx.moveTo(q[0]-5,q[1]); ctx.lineTo(q[0]+5,q[1]); ctx.lineTo(q[0],q[1]+17);
+          ctx.closePath(); ctx.fillStyle='#ffffff'; ctx.fill(); } }
+    }
+    // fallen rib on the salt + bone shards: the sea died here
+    bone([P(-120,330,gz+26), P(30,392,gz+58), P(190,368,gz+22)], 12);
+    // Foam collars where every rib enters the brine: the skeleton rises from water.
+    for (let i=0;i<7;i++){
+      const lx=-330+i*110, span=540-Math.abs(i-3)*34;
+      for (const side of [-1,1]){
+        const q=P(lx, side*span/2, gz-2);
+        if (q){ const sc=CAM.focal/q[2];
+          ctx.beginPath(); ctx.ellipse(q[0],q[1],72*sc,20*sc,0,0,7);
+          ctx.strokeStyle='rgba(255,255,255,.92)'; ctx.lineWidth=Math.max(2,7*sc); ctx.stroke();
+          ctx.beginPath(); ctx.ellipse(q[0],q[1],46*sc,12*sc,0,0,7);
+          ctx.strokeStyle='rgba(169,242,232,.85)'; ctx.lineWidth=Math.max(1.5,4*sc); ctx.stroke(); }
+      }
+    }
+    const skullFoam=P(560,10,gz-4);
+    if (skullFoam){ const sc=CAM.focal/skullFoam[2];
+      ctx.beginPath(); ctx.ellipse(skullFoam[0],skullFoam[1],190*sc,42*sc,0,0,7);
+      ctx.strokeStyle='rgba(255,255,255,.9)'; ctx.lineWidth=Math.max(2,7*sc); ctx.stroke(); }
+    for (const [lx,ly] of [[-260,300],[260,-320],[90,-360]])
+      drawBox(x+lx*c-ly*sn, y+lx*sn+ly*c, gz, 54, 20, 26, '#f7efdc', yaw+0.7);
+  }, 0.35, 0);
+  groundShadow(x, y, 430, 130);
 }
 function buildBoat(){
   const b = g.boat, x = b.x, y = b.y, gz = groundH(x,y);
   const sp = Math.hypot(b.vx, b.vy), yaw = b.angle;
+  if (sp > 25){
+    const c0=Math.cos(yaw), s0=Math.sin(yaw);
+    const foam=(lx,ly,w,d,col)=>{
+      const wx=x+lx*c0-ly*s0, wy=y+lx*s0+ly*c0;
+      addItem(wx,wy,()=>drawBox(wx,wy,gz+6,w,d,12,col,yaw),0.05,0);
+    };
+    for (let i=0;i<13;i++){
+      const back=-215-i*46, spread=26+i*18;
+      foam(back,-spread,52-i*2,22,i%2?'#ffffff':'#c9f7ef');
+      foam(back, spread,52-i*2,22,i%2?'#eafffb':'#ffffff');
+      if (i<8) foam(back-16,Math.sin(i*5.1+g.t*7)*20,58-i*4,32-i*2,'#ffffff');
+    }
+    for (let i=0;i<6;i++) foam(232+i*24,(i%2?1:-1)*(50+i*11),32-i*3,19,'#ffffff');
+  }
   addItem(x, y, () => {
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const put = (lx, ly, z, w, d, h, col) =>
       drawBox(x + lx*c - ly*s, y + lx*s + ly*c, z, w, d, h, col, yaw);
-    // salt spray wake cubes streaming from the stern
-    if (sp > 40) for (let i=0;i<9;i++)
-      put(-210-i*38, Math.sin(i*7+g.t*6)*36, gz+8, 34-i*2, 34-i*2, 15, '#ffffff');
     // long low hull with raised prow: reads as a boat from behind-side
     put(0, 0, gz+14, 410, 140, 44, '#17122b');
     put(10, 0, gz+54, 380, 126, 32, '#3b2314');
@@ -569,7 +674,7 @@ function buildBoat(){
     // billow, seams and gradient shading, swung to starboard so the road ahead
     // and the courier stay open. No stacked blocks.
     put(92, 74, gz+84, 15, 15, 286, '#5b3423');
-    const billow = Math.sin(g.t*2.2)*10 + Math.min(26, sp*0.05);
+    const billow = Math.sin(g.t*2.2)*10 + Math.min(26, sp*0.05) + (g.wind?g.wind.boost*38:0);
     const T=[150,-72,gz+132], P=[-30,302,gz+402], C=[-172,182,gz+168]; // tack, peak, clew: yard raked across the boat so cloth faces the camera, swung starboard
     const LP=(lx,ly,z)=>proj(x+lx*c-ly*s, y+lx*s+ly*c, z);
     const cloth=(a,b)=>{ // a = peak weight, b = clew weight, rest = tack
@@ -607,20 +712,20 @@ function buildBoat(){
   if (g.mode === 'sail'){
     const c = Math.cos(yaw), s = Math.sin(yaw);
     // courier stands tall on the stern deck, clear of the sail
-    voxelPerson(x - 168*c + 58*s, y - 168*s - 58*c, 1.32, '#2b2fd6', g.t*2, yaw, true, true, gz+104, 'sail'); // hero on stern deck, hand to rope
+    voxelPerson(x - 168*c + 58*s, y - 168*s - 58*c, 1.44, '#2b2fd6', g.t*2, yaw, true, true, gz+96, 'sail'); // hero on stern deck, hand to rope
   }
 }
 function buildPans(){
-  const cols=['rgba(205,225,218,.4)','rgba(242,226,216,.42)','rgba(246,236,214,.42)','rgba(218,232,226,.38)','rgba(240,230,214,.42)'];
+  const cols=['rgba(105,210,184,.34)','rgba(233,155,180,.32)','rgba(191,247,239,.34)','rgba(53,196,207,.30)','rgba(255,247,223,.30)'];
   for (const pn of pans){
     if (Math.hypot(pn.x-CAM.body.x, pn.y-CAM.body.y) > 2400) continue;
     if (roadDist(pn.x,pn.y) < 170) continue; // pans live off-road, inviting detours
     addItem(pn.x, pn.y, () => {
       const gz=groundH(pn.x,pn.y), r=85+pn.r*130;
-      groundQuad(pn.x,pn.y,pn.a,r*2,r*1.25,gz+30,'rgba(255,255,255,.18)');
+      groundQuad(pn.x,pn.y,pn.a,r*2,r*1.25,gz+30,'rgba(255,255,255,.28)');
       groundQuad(pn.x,pn.y,pn.a,r*1.7,r*1.05,gz+34,cols[Math.floor(pn.r*5)%5]);
-      drawBox(pn.x+r*0.5,pn.y,gz+34,20,20,54,'#ffffff',pn.a);
-      drawBox(pn.x-r*0.45,pn.y+30,gz+34,15,15,38,'#cfeef2',pn.a);
+      if (Math.hypot(pn.x-CAM.x,pn.y-CAM.y)>920){ drawBox(pn.x+r*0.5,pn.y,gz+34,16,16,32,'#ffffff',pn.a);
+      drawBox(pn.x-r*0.45,pn.y+30,gz+34,12,12,24,'#cfeef2',pn.a); }
     });
   }
   // faded spur tracks branching off each road toward the open salt
@@ -631,6 +736,7 @@ function buildPans(){
       if (Math.hypot(bx-CAM.body.x,by-CAM.body.y)>2400) continue;
       const dir=yaw+side*1.15;
       for(let i=1;i<=4;i++){ const x=bx+Math.cos(dir)*i*105, y=by+Math.sin(dir)*i*105;
+        if (Math.hypot(x-CAM.x,y-CAM.y)<820) continue;
         addItem(x,y,()=>{ groundQuad(x,y,dir,116,66-i*8,groundH(x,y)+32,'rgba(196,154,102,.72)');
           if(i===4) groundQuad(x,y,dir,44,30,groundH(x,y)+38,'rgba(20,125,140,.85)'); }); }
     } }
@@ -640,7 +746,7 @@ function buildSaltTexture(){
   // away from the road and the actors, so contrast is never spent on clutter.
   for (const cr of cracks){
     if (Math.hypot(cr.x-CAM.body.x, cr.y-CAM.body.y) > 2300) continue;
-    if (Math.hypot(cr.x-CAM.body.x, cr.y-CAM.body.y) < 680) continue;
+    if (Math.hypot(cr.x-CAM.body.x, cr.y-CAM.body.y) < 1020) continue;
     if (cr.r < 0.45) continue;
     if (roadDist(cr.x,cr.y) < 175) continue;
     addItem(cr.x, cr.y, () => {
@@ -649,8 +755,8 @@ function buildSaltTexture(){
         pts.push(proj(cr.x+Math.cos(a)*r, cr.y+Math.sin(a)*r*0.82, gz+34)); }
       if (pts.some(q=>!q)) return;
       ctx.beginPath(); pts.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
-      ctx.closePath(); ctx.strokeStyle='rgba(255,255,255,.42)'; ctx.lineWidth=2.2; ctx.stroke();
-      ctx.strokeStyle='rgba(168,120,80,.4)'; ctx.lineWidth=1.4; ctx.stroke();
+      ctx.closePath(); ctx.strokeStyle='rgba(255,255,255,.58)'; ctx.lineWidth=2.4; ctx.stroke();
+      ctx.strokeStyle='rgba(169,242,232,.5)'; ctx.lineWidth=1.4; ctx.stroke();
       const q=proj(cr.x,cr.y,gz+40);
       if (q){ ctx.fillStyle='rgba(255,255,255,.9)';
         ctx.beginPath(); ctx.arc(q[0],q[1],2.4,0,7); ctx.fill(); }
@@ -663,7 +769,7 @@ function buildSaltTexture(){
     addItem(cx,cy,()=>{ const q=proj(cx,cy,groundH(cx,cy)+30); if(!q) return;
       const sc=CAM.focal/q[2];
       ctx.beginPath(); ctx.ellipse(q[0],q[1],330*sc,92*sc,0.25,0,7);
-      ctx.fillStyle='rgba(96,110,140,.08)'; ctx.fill(); });
+      ctx.fillStyle='rgba(4,55,82,.13)'; ctx.fill(); });
   }
 }
 
@@ -671,33 +777,33 @@ function buildBiomes(){
   const nearRoad=(x,y,d)=>roadDist(x,y)<d;
   const nearMark=(x,y,d)=>LANDMARKS.some(l=>Math.hypot(x-l.x,y-l.y)<d);
   for (const pl of pools){ // mineral pools: teal brine discs with white salt rims
-    const pd=Math.hypot(pl.x-CAM.body.x,pl.y-CAM.body.y); if (pd>2050||pd<760||nearRoad(pl.x,pl.y,240)||nearMark(pl.x,pl.y,430)) continue;
+    const pd=Math.hypot(pl.x-CAM.body.x,pl.y-CAM.body.y); if (pd>2050||pd<760||Math.hypot(pl.x-CAM.x,pl.y-CAM.y)<780||nearRoad(pl.x,pl.y,240)||nearMark(pl.x,pl.y,430)) continue;
     addItem(pl.x,pl.y,()=>{ const gz=groundH(pl.x,pl.y), r=80+pl.r*105;
       const q=proj(pl.x,pl.y,gz+34); if(!q) return; const sc=CAM.focal/q[2];
       ctx.beginPath(); ctx.ellipse(q[0],q[1],r*sc,r*0.30*sc,0,0,7);
       ctx.fillStyle='rgba(255,252,240,.95)'; ctx.fill();
       ctx.beginPath(); ctx.ellipse(q[0],q[1],r*0.86*sc,r*0.25*sc,0,0,7);
-      ctx.fillStyle=pl.r>0.5?'rgba(0,168,181,.92)':'rgba(0,194,184,.9)'; ctx.fill();
+      ctx.fillStyle=pl.r>0.5?'rgba(120,190,196,.55)':'rgba(140,205,200,.5)'; ctx.fill();
       ctx.beginPath(); ctx.ellipse(q[0]-r*0.25*sc,q[1]-4*sc,r*0.34*sc,r*0.09*sc,0,0,7);
       ctx.fillStyle='rgba(190,245,240,.85)'; ctx.fill();
       drawBox(pl.x+r*0.7,pl.y,gz+30,18,18,64,'#ffffff',pl.a);
       drawBox(pl.x-r*0.65,pl.y+24,gz+30,13,13,44,'#cfeef2',pl.a); });
   }
   for (const ru of ruins){ // drowned-city ruins: broken pillars and fallen lintels
-    const rud=Math.hypot(ru.x-CAM.body.x,ru.y-CAM.body.y); if (rud>1950||rud<820||nearRoad(ru.x,ru.y,210)||nearMark(ru.x,ru.y,460)) continue;
+    const rud=Math.hypot(ru.x-CAM.body.x,ru.y-CAM.body.y); if (rud>1950||rud<1500||Math.hypot(ru.x-CAM.x,ru.y-CAM.y)<820||nearRoad(ru.x,ru.y,430)||nearMark(ru.x,ru.y,460)) continue;
     addItem(ru.x,ru.y,()=>{ const gz=groundH(ru.x,ru.y), c=Math.cos(ru.a), sn=Math.sin(ru.a);
       const put=(lx,ly,z,w,d,h,col)=>drawBox(ru.x+lx*c-ly*sn,ru.y+lx*sn+ly*c,z,w,d,h,col,ru.a);
-      put(0,0,gz,150,120,26,'#cbb490');
+      put(0,0,gz,150,120,26,'#7fa8a8');
       const heights=[98,60,128,42];
       heights.forEach((hh,i)=>{ const lx=-56+(i%2)*112, ly=-38+Math.floor(i/2)*76;
-        put(lx,ly,gz+24,34,34,hh,i%2?'#e8dcc0':'#d9c8a4');
+        put(lx,ly,gz+24,34,34,hh,i%2?'#d8e8dd':'#a8c8c0');
         put(lx,ly,gz+24+hh,46,46,18,'#b6543f'); });
-      if (ru.r>0.42) put(0,-38,gz+150,170,40,26,'#e8dcc0');       // surviving lintel
-      put(96,66,gz+24,120,34,28,'#cbb490');                        // fallen beam
-      put(-104,74,gz+24,44,44,40,'#d9c8a4'); },0.8,0.35);
+      if (ru.r>0.42) put(0,-38,gz+150,170,40,26,'#d8e8dd');       // surviving lintel
+      put(96,66,gz+24,120,34,28,'#7fa8a8');                        // fallen beam
+      put(-104,74,gz+24,44,44,40,'#a8c8c0'); },0.8,0.35);
   }
   for (const sh of shrubs){ // salt vegetation: teal coral shrubs with rose tips
-    const shd=Math.hypot(sh.x-CAM.body.x,sh.y-CAM.body.y); if (shd>1450||shd<560||nearRoad(sh.x,sh.y,120)) continue;
+    const shd=Math.hypot(sh.x-CAM.body.x,sh.y-CAM.body.y); if (shd>1450||shd<560||Math.hypot(sh.x-CAM.x,sh.y-CAM.y)<1060||nearRoad(sh.x,sh.y,120)) continue;
     addItem(sh.x,sh.y,()=>{ const gz=groundH(sh.x,sh.y), s=0.55+sh.r*0.6;
       for(let i=0;i<5;i++){ const a=sh.a+i/5*Math.PI*2;
         drawBox(sh.x+Math.cos(a)*26*s,sh.y+Math.sin(a)*26*s,gz,15*s,15*s,(44+(i%3)*20)*s,i%2?'#0e7c66':'#14a37e',a);
@@ -705,40 +811,46 @@ function buildBiomes(){
       drawBox(sh.x,sh.y,gz,20*s,20*s,58*s,'#0a5f52',sh.a); });
   }
   for (const rg of ridgeSpines){ // elongated salt ridge spines, mauve and amber
-    if (Math.hypot(rg.x-CAM.body.x,rg.y-CAM.body.y)>2150||nearRoad(rg.x,rg.y,260)||nearMark(rg.x,rg.y,500)) continue;
+    if (Math.hypot(rg.x-CAM.body.x,rg.y-CAM.body.y)>2150||Math.hypot(rg.x-CAM.body.x,rg.y-CAM.body.y)<1350||Math.hypot(rg.x-CAM.x,rg.y-CAM.y)<900||nearRoad(rg.x,rg.y,260)||nearMark(rg.x,rg.y,500)) continue;
     addItem(rg.x,rg.y,()=>{ const c=Math.cos(rg.a), sn=Math.sin(rg.a);
       for(let i=-3;i<=3;i++){ const lx=i*105, hh=44+(3-Math.abs(i))*36+rg.r*30;
         const px=rg.x+lx*c, py=rg.y+lx*sn;
-        drawBox(px,py,groundH(px,py),118,150-Math.abs(i)*14,hh,rg.r>0.5?'#c9a0a8':'#d9b078',rg.a);
-        drawBox(px,py,groundH(px,py)+hh,70,84-Math.abs(i)*8,26,'#f4e7c8',rg.a); } },0.9,0.25);
+        drawBox(px,py,groundH(px,py),118,150-Math.abs(i)*14,hh,rg.r>0.5?'#8fd0c8':'#69b8b0',rg.a);
+        drawBox(px,py,groundH(px,py)+hh,70,84-Math.abs(i)*8,26,'#eafbf4',rg.a); } },0.9,0.25);
   }
 }
 function buildDecor(){
+  const nearShore=(x,y)=>roadDist(x,y)<190 || LANDMARKS.some(l=>Math.hypot(x-l.x,y-l.y)<430);
   for (const c of crystals){
+    if (!nearShore(c.x,c.y)) continue;
     if (Math.hypot(c.x-CAM.body.x, c.y-CAM.body.y) > 2100) continue;
-    if (Math.hypot(c.x-CAM.body.x, c.y-CAM.body.y) < 380) continue;
+    if (Math.hypot(c.x-CAM.x, c.y-CAM.y) < 1060) continue;
     addItem(c.x, c.y, () => {
-      const gz = groundH(c.x,c.y), s = 7+c.r*10;
+      const gz = groundH(c.x,c.y), s = 5+c.r*7;
       drawBox(c.x, c.y, gz, s, s, s*1.5, '#e8eef0', c.a);
       drawBox(c.x, c.y, gz+s*1.5, s*0.62, s*0.62, s*1.1, '#cfeef2', c.a);
       drawBox(c.x, c.y, gz+s*2.6, s*0.34, s*0.34, s*0.8, '#ffffff', c.a);
     });
   }
   for (const t of tufts){
+    if (!nearShore(t.x,t.y)) continue;
     if (Math.hypot(t.x-CAM.body.x, t.y-CAM.body.y) > 1500) continue;
+    if (Math.hypot(t.x-CAM.x, t.y-CAM.y) < 780) continue;
     addItem(t.x, t.y, () => {
       const gz = groundH(t.x,t.y);
       for (let i=0;i<3;i++)
-        drawBox(t.x+(i-1)*13, t.y+(i%2)*10, gz, 11, 11, 34+t.r*30, i%2 ? '#b7a06a' : '#8fae7a');
+        drawBox(t.x+(i-1)*13, t.y+(i%2)*10, gz, 11, 11, 30+t.r*26, i%2 ? '#0e7c66' : '#14a37e');
     });
   }
   for (const rk of rocks){
+    if (!nearShore(rk.x,rk.y)) continue;
     if (Math.hypot(rk.x-CAM.body.x, rk.y-CAM.body.y) > 1900) continue;
+    if (Math.hypot(rk.x-CAM.x, rk.y-CAM.y) < 820) continue;
     addItem(rk.x, rk.y, () => { const gz=groundH(rk.x,rk.y), s=16+rk.r*30;
-      drawBox(rk.x,rk.y,gz,s*1.5,s,s*0.8,rk.r>0.5?'#c9a37e':'#b98d68',rk.a); });
+      drawBox(rk.x,rk.y,gz,s*1.5,s,s*0.8,rk.r>0.5?'#eafbf4':'#9fd8d2',rk.a); });
   }
   for (const r of g.rosesAt){
-    if (r.taken) continue;
+    if (r.taken || Math.hypot(r.x-CAM.x, r.y-CAM.y) < 1180) continue;
     addItem(r.x, r.y, () => {
       const gz = groundH(r.x,r.y), bob = Math.sin(g.t*3+r.a)*6;
       drawBox(r.x, r.y, gz, 12, 12, 34, '#1e8f6e');
@@ -753,14 +865,16 @@ function buildRoadPosts(){
     const d=Math.hypot(B.x-A.x,B.y-A.y), yaw=Math.atan2(B.y-A.y,B.x-A.x), n=Math.floor(d/330);
     for(let i=1;i<n;i++){ const x=A.x+(B.x-A.x)*i/n, y=A.y+(B.y-A.y)*i/n;
       if (Math.hypot(x-CAM.body.x,y-CAM.body.y)>2300) continue;
+      if (Math.hypot(x-CAM.x,y-CAM.y)<1160) continue;
+      if (Math.hypot(x-CAM.body.x,y-CAM.body.y)<760) continue;
       const px=x-Math.sin(yaw)*86, py=y+Math.cos(yaw)*86; // beside the road
       addItem(px,py,()=>{ const gz=groundH(px,py);
-        drawBox(px,py,gz,16,16,118,'#6e4026');
+        drawBox(px,py,gz,15,15,94,'#6e4026');
         // two arrow boards: teal toward B, cream back toward A
-        drawBox(px+Math.cos(yaw)*34,py+Math.sin(yaw)*34,gz+88,74,10,28,'#177e89',yaw);
-        drawBox(px+Math.cos(yaw)*78,py+Math.sin(yaw)*78,gz+88,26,26,28,'#2ee6d6',yaw+Math.PI/4);
-        drawBox(px-Math.cos(yaw)*34,py-Math.sin(yaw)*34,gz+56,74,10,28,'#f2dfc2',yaw);
-        drawBox(px-Math.cos(yaw)*78,py-Math.sin(yaw)*78,gz+56,26,26,28,'#c73e2e',yaw+Math.PI/4);
+        drawBox(px+Math.cos(yaw)*34,py+Math.sin(yaw)*34,gz+68,74,10,26,'#177e89',yaw);
+        drawBox(px+Math.cos(yaw)*78,py+Math.sin(yaw)*78,gz+68,26,26,26,'#2ee6d6',yaw+Math.PI/4);
+        drawBox(px-Math.cos(yaw)*34,py-Math.sin(yaw)*34,gz+40,74,10,26,'#f2dfc2',yaw);
+        drawBox(px-Math.cos(yaw)*78,py-Math.sin(yaw)*78,gz+40,26,26,26,'#c73e2e',yaw+Math.PI/4);
       }); } }
 }
 function drawRoute3D(){
@@ -792,8 +906,8 @@ function drawRouteOverlay(){
   const p = objectivePoint(g); if (!p || g.mapOpen) return;
   const b0=proj(p.x,p.y,groundH(p.x,p.y)+330), b1=proj(p.x,p.y,groundH(p.x,p.y)+980);
   if (b0&&b1){ const gr=ctx.createLinearGradient(b0[0],b0[1],b1[0],b1[1]);
-    gr.addColorStop(0,'rgba(255,209,102,.55)'); gr.addColorStop(1,'rgba(255,209,102,0)');
-    ctx.strokeStyle=gr; ctx.lineWidth=Math.max(5,Math.min(17,9000/b0[2]));
+    gr.addColorStop(0,'rgba(255,209,102,.2)'); gr.addColorStop(1,'rgba(255,209,102,0)');
+    ctx.strokeStyle=gr; ctx.lineWidth=Math.max(4,Math.min(10,7000/b0[2]));
     ctx.beginPath(); ctx.moveTo(b0[0],b0[1]); ctx.lineTo(b1[0],b1[1]); ctx.stroke(); }
   const body = CAM.body;
   const d = Math.hypot(p.x-body.x, p.y-body.y), steps = Math.min(22, Math.max(6, Math.floor(d/130)));
@@ -806,7 +920,7 @@ function drawRouteOverlay(){
   if (pts.length > 1){
     ctx.strokeStyle='rgba(255,255,255,.75)'; ctx.lineWidth=11; ctx.setLineDash([20,15]);
     ctx.beginPath(); pts.forEach((q,i)=> i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])); ctx.stroke();
-    ctx.strokeStyle='rgba(14,124,134,.95)'; ctx.lineWidth=6; ctx.setLineDash([20,15]);
+    ctx.strokeStyle='rgba(255,209,102,.98)'; ctx.lineWidth=6; ctx.setLineDash([20,15]);
     ctx.beginPath(); pts.forEach((q,i)=> i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])); ctx.stroke(); ctx.setLineDash([]);
   }
   pts.forEach((q,i)=>{
@@ -817,37 +931,45 @@ function drawRouteOverlay(){
     const tip=P(ang,r*1.25), l=P(ang+2.5,r), rr2=P(ang-2.5,r), m=P(ang+Math.PI,r*0.42);
     ctx.beginPath(); ctx.moveTo(l[0],l[1]); ctx.lineTo(tip[0],tip[1]); ctx.lineTo(rr2[0],rr2[1]);
     ctx.lineTo(m[0],m[1]); ctx.closePath();
-    ctx.fillStyle='#0e7c86'; ctx.fill();
+    ctx.fillStyle='#ffd166'; ctx.fill();
     ctx.strokeStyle='#ffffff'; ctx.lineWidth=2.5; ctx.stroke();
   });
 }
-function drawStorm3D(){
-  if (g.storm.phase === 'calm') return;
+function buildStormWall(wallX, alpha){
+  // a rolling wall of white salt dust: tall, opaque, shadow-footed, never glass
+  for (let i=0;i<30;i++){
+    const y = CAM.body.y - 1700 + i*118;
+    const x = wallX + Math.sin(i*3.1+g.t*2)*30 + (i%3)*18;
+    addItem(x, y, () => {
+      const cols=['#ffffff','#eef2f4','#d9e2e8','#fbf6e8'];
+      for (let j=0;j<5;j++){
+        const wob=Math.sin(i*5.3+j*2.1+g.t*3)*22;
+        drawBox(x+wob, y+(j%2)*30-15, j*72, 250-j*26, 190, 76, cols[(i+j)%4], 0, Math.min(1,alpha*(1.02-j*0.05)));
+      }
+      drawBox(x+135, y, 8, 130, 170, 58, '#7d7462', 0, alpha*0.95); // grey dust foot rolling ahead: the shadow that makes white read
+      drawBox(x+30, y, 330, 170, 180, 62, '#ffffff', 0, Math.min(1,alpha*0.92));   // blown crest
+      const cq = proj(x+60, y, 430); // rolling dust cloud crowning the wall
+      if (cq){ const sc = CAM.focal/cq[2];
+        for (const [ox,oy,r] of [[-70,10,95],[0,-26,125],[80,8,90]]){
+          ctx.beginPath(); ctx.ellipse(cq[0]+ox*sc, cq[1]+oy*sc, r*sc, r*0.52*sc, 0, 0, 7);
+          ctx.fillStyle = 'rgba(248,250,252,.78)'; ctx.fill(); }
+        ctx.beginPath(); ctx.ellipse(cq[0], cq[1]+34*sc, 150*sc, 34*sc, 0, 0, 7);
+        ctx.fillStyle = 'rgba(140,152,168,.22)'; ctx.fill(); }
+    }, 0.25, 0);
+  }
+}
+function drawStormOverlay(){
   if (g.storm.phase === 'warning'){
-    ctx.fillStyle = 'rgba(255,255,255,.10)'; ctx.fillRect(0,0,W,H);
-    for (let i=0;i<70;i++){ const x=(i*173+g.t*420)%W, y=(i*97)%H;
-      ctx.strokeStyle='rgba(255,255,255,.55)'; ctx.lineWidth=2;
+    for (let i=0;i<30;i++){ const x=(i*173+g.t*420)%W, y=(i*97)%H;
+      ctx.strokeStyle='rgba(255,255,255,.4)'; ctx.lineWidth=2;
       ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+34,y+5); ctx.stroke(); }
     return;
   }
-  // a rolling wall of salt dust: opaque, irregular, tan-white, never glass
-  for (let i=0;i<30;i++){
-    const y = CAM.body.y - 1700 + i*118;
-    const x = g.storm.x + Math.sin(i*3.1+g.t*2)*90 + (i%3)*46;
-    addItem(x, y, () => {
-      const cols=['#e9d6ae','#f4ead2','#ddc49a','#efe0c2'];
-      for (let j=0;j<3;j++){
-        const wob=Math.sin(i*5.3+j*2.1+g.t*3)*36;
-        drawBox(x+wob, y+(j%2)*34-17, j*64, 190-j*22, 150, 68, cols[(i+j)%4], 0, 0.62);
-      }
-      drawBox(x-120, y, 26, 120, 130, 70, '#d9bd8f', 0, 0.9); // dust foot rolling ahead
-    });
-  }
   const veil=ctx.createLinearGradient(0,H*0.35,0,H);
-  veil.addColorStop(0,'rgba(233,214,174,0)'); veil.addColorStop(1,'rgba(217,189,143,.38)');
+  veil.addColorStop(0,'rgba(240,238,230,0)'); veil.addColorStop(1,'rgba(226,220,202,.34)');
   ctx.fillStyle=veil; ctx.fillRect(0,0,W,H);
   for (let i=0;i<170;i++){ const px=(i*211+g.t*760)%W, py=(i*83+g.t*60)%H;
-    ctx.strokeStyle='rgba(210,190,165,.75)'; ctx.lineWidth=2.6;
+    ctx.strokeStyle='rgba(235,230,218,.8)'; ctx.lineWidth=2.6;
     ctx.beginPath(); ctx.moveTo(px,py); ctx.lineTo(px+52,py+9); ctx.stroke(); }
 }
 function drawLabels(){
@@ -856,8 +978,8 @@ function drawLabels(){
   for (const l of order){
     const d = Math.hypot(l.x-CAM.body.x, l.y-CAM.body.y);
     if (d > 700 && l!==obj) continue;
-    const q = proj(l.x, l.y, groundH(l.x,l.y) + (l.kind==='tower'||l.kind==='light' ? 660 : 350));
-    if (!q || q[0] < 90 || q[0] > W-90 || q[1] < 76 || q[1] > H-60) continue;
+    const q = proj(l.x, l.y, groundH(l.x,l.y) + (l.kind==='tower'||l.kind==='light' ? 660 : l.kind==='water' ? 470 : 350));
+    if (!q || q[0] < 90 || q[0] > W-90 || q[1] < 70 || q[1] > H-60) continue;
     ctx.font = '700 20px Georgia,serif';
     const tw = ctx.measureText(l===obj ? '▸ '+l.name+' · '+Math.round(d/10)+' m' : l.name).width;
     let ly=q[1];
@@ -872,7 +994,7 @@ function drawLabels(){
   const colors = ['#8a6d4f','#6b7f6e','#7a6a8c','#96604f','#5f748c'];
   NPCS.forEach((n,i) => {
     const l = landmark(n.at), x = l.x+n.dx, y = l.y+n.dy;
-    if (Math.hypot(x-CAM.body.x, y-CAM.body.y) > 520) return;
+    if (Math.hypot(x-CAM.body.x, y-CAM.body.y) > 380) return;
     const q = proj(x, y, groundH(x,y)+185);
     if (!q || q[0]<70 || q[0]>W-70) return;
     ctx.font = '700 15px Georgia,serif';
@@ -887,13 +1009,26 @@ function rr(x,y,w,h,r){ ctx.beginPath(); ctx.roundRect(x,y,w,h,r); }
 function ellipse(x,y,rx,ry,fill){ ctx.beginPath(); ctx.ellipse(x,y,rx,ry,0,0,7); ctx.fillStyle=fill; ctx.fill(); }
 function text(s,x,y,size,color,align,weight){ ctx.font=(weight||700)+' '+size+'px Georgia,serif';
   ctx.textAlign=align||'left'; ctx.fillStyle=color; ctx.fillText(s,x,y); }
-function panel(x,y,w,h){
+function otext(s,x,y,size,color,align,weight){ // text that reads with no panel behind it
+  ctx.font=(weight||700)+' '+size+'px Georgia,serif'; ctx.textAlign=align||'left';
+  ctx.lineJoin='round'; ctx.strokeStyle='rgba(23,18,43,.88)'; ctx.lineWidth=Math.max(3,size/4.2);
+  ctx.strokeText(s,x,y); ctx.fillStyle=color; ctx.fillText(s,x,y); }
+function wrapText(str,x,y,maxW,size,color,lh){
+  ctx.font='400 '+size+'px Georgia,serif'; ctx.textAlign='left'; ctx.fillStyle=color;
+  let line='', yy=y;
+  for (const w of str.split(' ')){
+    if (ctx.measureText(line+w).width>maxW && line){ ctx.fillText(line,x,yy); yy+=lh; line=''; }
+    line+=w+' '; }
+  if (line) ctx.fillText(line,x,yy);
+  return yy; }
+function panel(x,y,w,h,alpha){ // alpha<1: world breathes through, text stays ink-dark
+  alpha = alpha===undefined?0.96:alpha;
   // courier's parchment nailed to a salt-wood board: shadow, parchment, wood rim,
   // teal stitch line and brass rivets, so the HUD belongs to the salt world.
   ctx.fillStyle='rgba(74,44,28,.38)'; rr(x+4,y+6,w,h,14); ctx.fill();
   const gr=ctx.createLinearGradient(x,y,x,y+h);
-  gr.addColorStop(0,'rgba(250,238,206,.94)'); gr.addColorStop(0.55,'rgba(244,222,176,.94)');
-  gr.addColorStop(1,'rgba(232,201,148,.94)');
+  gr.addColorStop(0,'rgba(250,238,206,'+alpha+')'); gr.addColorStop(0.55,'rgba(244,222,176,'+alpha+')');
+  gr.addColorStop(1,'rgba(232,201,148,'+alpha+')');
   ctx.fillStyle=gr; rr(x,y,w,h,14); ctx.fill();
   ctx.strokeStyle='#6e4026'; ctx.lineWidth=4; ctx.stroke();
   ctx.strokeStyle='rgba(20,125,140,.75)'; ctx.lineWidth=1.6; ctx.setLineDash([7,5]);
@@ -927,89 +1062,280 @@ function iconStorm(x,y,s,calm){ // sun disc or salt-dust swirl
   ctx.strokeStyle='#a85a38'; ctx.lineWidth=3*s; ctx.lineCap='round';
   for(let i=0;i<3;i++){ ctx.beginPath(); ctx.arc(x,y-6*s+i*8*s,12*s-i*2.5*s,Math.PI*0.15,Math.PI*1.25); ctx.stroke(); }
   ctx.lineCap='butt'; }
+function drawMinimap(body,p){
+  // A true local minimap, the way players expect one: the courier is always
+  // the arrow in the centre and the chart scrolls around them, showing only
+  // the water, islands and causeway nearby. The whole-world chart is the
+  // M full map, not this. An objective beyond range becomes a gold marker
+  // pinned to the edge in its direction.
+  const ink='#4a2c1c', red='#b03224';
+  panel(1062,12,204,180); // solid, unlike the translucent panels
+  text('MINIMAP · NEARBY',1078,34,12,red);
+  text('N ↑',1252,34,13,red,'right');
+  const mx=1074,my=42,mw=180,mh=118;
+  const VIEW_W=1550, s=mw/VIEW_W; // world units across the minimap
+  const cx=mx+mw/2, cy=my+mh/2;
+  const X=v=>cx+(v-body.x)*s, Y=v=>cy+(v-body.y)*s;
+  const near=(x,y,pad)=>Math.abs(x-body.x)<VIEW_W/2+(pad||0) &&
+                         Math.abs(y-body.y)<mh/s/2+(pad||0);
+  const grad=ctx.createLinearGradient(mx,my,mx+mw,my+mh);
+  grad.addColorStop(0,'#0d8cab'); grad.addColorStop(.55,'#087b9d'); grad.addColorStop(1,'#065a7d');
+  ctx.fillStyle=grad; rr(mx,my,mw,mh,10); ctx.fill();
+  ctx.save(); rr(mx,my,mw,mh,10); ctx.clip();
+  // beyond the edge of the world the brine darkens
+  ctx.beginPath(); ctx.rect(mx,my,mw,mh);
+  ctx.rect(X(0),Y(0),WORLD.w*s,WORLD.h*s);
+  ctx.fillStyle='rgba(8,32,52,.55)'; ctx.fill('evenodd');
+  // faint chart grid every 400 world units, so movement reads as travel
+  ctx.strokeStyle='rgba(224,242,254,.14)'; ctx.lineWidth=1;
+  for (let gx=Math.floor((body.x-VIEW_W/2)/400)*400; gx<body.x+VIEW_W/2; gx+=400){
+    ctx.beginPath(); ctx.moveTo(X(gx),my); ctx.lineTo(X(gx),my+mh); ctx.stroke(); }
+  for (let gy=Math.floor((body.y-mh/s/2)/400)*400; gy<body.y+mh/s/2; gy+=400){
+    ctx.beginPath(); ctx.moveTo(mx,Y(gy)); ctx.lineTo(mx+mw,Y(gy)); ctx.stroke(); }
+  // brine blooms, algae and pale shoals near the courier
+  for (const [x,y,rx,ry,c] of [[900,1500,340,150,'rgba(244,114,182,.35)'],[2500,900,420,170,'rgba(94,234,212,.28)'],
+      [3300,1800,480,190,'rgba(244,114,182,.26)'],[1500,2600,400,150,'rgba(167,243,208,.30)'],
+      [3900,2600,360,140,'rgba(254,240,138,.24)'],[600,900,300,130,'rgba(94,234,212,.24)'],
+      [2100,1500,300,120,'rgba(94,234,212,.22)'],[1200,2100,280,110,'rgba(244,114,182,.22)']]){
+    if (!near(x,y,rx)) continue;
+    ctx.beginPath(); ctx.ellipse(X(x),Y(y),rx*s,ry*s,-.35,0,7); ctx.fillStyle=c; ctx.fill(); }
+  for (const pn of pans){ if (!near(pn.x,pn.y,80)) continue;
+    ctx.beginPath(); ctx.ellipse(X(pn.x),Y(pn.y),(30+pn.r*46)*s,(16+pn.r*22)*s,pn.a,0,7);
+    ctx.fillStyle=pn.r<.33?'rgba(244,114,182,.30)':pn.r<.66?'rgba(94,234,212,.26)':'rgba(254,240,138,.24)';
+    ctx.fill(); }
+  // wave marks on a world grid, scrolling with the courier
+  ctx.strokeStyle='rgba(224,242,254,.4)'; ctx.lineWidth=1.4;
+  for (let gx=Math.floor((body.x-VIEW_W/2)/270)*270; gx<body.x+VIEW_W/2; gx+=270)
+    for (let gy=Math.floor((body.y-mh/s/2)/270)*270; gy<body.y+mh/s/2; gy+=270){
+      const hsh=Math.abs(Math.sin(gx*12.9898+gy*78.233)*43758.5453)%1;
+      if (hsh<.45) continue;
+      ctx.beginPath(); ctx.arc(X(gx+hsh*120),Y(gy+hsh*90),6+hsh*5,Math.PI*1.08,Math.PI*1.72); ctx.stroke(); }
+  // salt islands near the courier: foam ring, white salt, tinted heart
+  for (const l of LANDMARKS){ if (!near(l.x,l.y,380)) continue;
+    const x=X(l.x),y=Y(l.y);
+    ctx.beginPath(); ctx.ellipse(x,y,335*s,228*s,0,0,7);
+    ctx.strokeStyle='rgba(255,255,255,.85)'; ctx.lineWidth=3.5; ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(x,y,305*s,202*s,0,0,7); ctx.fillStyle='#fffaf0'; ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x,y,195*s,126*s,0,0,7);
+    ctx.fillStyle=l.kind==='water'?'rgba(0,194,216,.85)':l.kind==='dunes'?'rgba(245,197,107,.9)':'rgba(238,214,170,.95)';
+    ctx.fill(); }
+  // causeways crossing the local view: white salt road, teal centre line
+  for (const pass of [[13,'rgba(255,250,240,.96)'],[4.5,'rgba(20,125,140,.9)']]){
+    ctx.strokeStyle=pass[1]; ctx.lineWidth=pass[0]; ctx.lineCap='round'; ctx.beginPath();
+    for (const [ra,rb] of ROADS){ const A=landmark(ra),B=landmark(rb);
+      ctx.moveTo(X(A.x),Y(A.y)); ctx.lineTo(X(B.x),Y(B.y)); }
+    ctx.stroke(); }
+  ctx.lineCap='butt';
+  // whale ribs rising from the water, when they are nearby
+  if (near(WHALE.x,WHALE.y,320)){ ctx.strokeStyle='rgba(255,250,240,.95)'; ctx.lineWidth=2.6;
+    for (let i=-3;i<=3;i++){ ctx.beginPath();
+      ctx.arc(X(WHALE.x)+i*13,Y(WHALE.y)+6,11-Math.abs(i)*1.7,Math.PI*1.05,Math.PI*1.95); ctx.stroke(); } }
+  // salt roses waiting nearby
+  for (const r of g.rosesAt){ if (r.taken||!near(r.x,r.y,20)) continue;
+    ctx.beginPath(); ctx.arc(X(r.x),Y(r.y),3.4,0,7); ctx.fillStyle='#f472b6'; ctx.fill();
+    ctx.strokeStyle='#ffffff'; ctx.lineWidth=1.2; ctx.stroke(); }
+  // the boat, when the courier is ashore and it is in range
+  if (g.mode==='walk' && near(g.boat.x,g.boat.y,30)) iconBoat(X(g.boat.x),Y(g.boat.y),0.62);
+  // gold route from the courier toward the objective, to the edge if needed
+  let edge=null;
+  if (p){ const ox=X(p.x), oy=Y(p.y);
+    const ex=Math.max(mx+18,Math.min(mx+mw-18,ox)), ey=Math.max(my+18,Math.min(my+mh-18,oy));
+    if (ox<mx||ox>mx+mw||oy<my||oy>my+mh) edge={x:ex,y:ey,ang:Math.atan2(oy-cy,ox-cx)};
+    ctx.strokeStyle='#f59e0b'; ctx.lineWidth=3.4; ctx.setLineDash([7,5]); ctx.beginPath();
+    ctx.moveTo(cx,cy); ctx.lineTo(edge?edge.x:ox,edge?edge.y:oy); ctx.stroke(); ctx.setLineDash([]); }
+  // landmark icons for landmarks actually in range, with short names
+  const glyph={town:'⌂',water:'≈',tower:'♜',dunes:'▲',gate:'∩',light:'✦'};
+  const short={port:'Port',oasis:'Oasis',spire:'Saltspire',chapel:'Chapel',
+               dunes:'Dunes',well:'Well',gate:'Gate',light:'Lighthouse'};
+  for (const l of LANDMARKS){ const x=X(l.x),y=Y(l.y);
+    if (edge&&l===p) continue;
+    if (x<mx-12||x>mx+mw+12||y<my-12||y>my+mh+12) continue; // near-edge icons clip, not vanish
+    if (p&&l===p){ ctx.beginPath(); ctx.arc(x,y,15+Math.sin(g.t*3.4)*1.8,0,7);
+      ctx.strokeStyle='#e8a33c'; ctx.lineWidth=3.4; ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(x,y,10.5,0,7); ctx.fillStyle=l.color; ctx.fill();
+    ctx.strokeStyle='rgba(43,27,42,.9)'; ctx.lineWidth=1.8; ctx.stroke();
+    text(glyph[l.kind]||'•',x,y+5,13,'#ffffff','center');
+    ctx.font='700 10.5px Georgia,serif';
+    const tw=ctx.measureText(short[l.id]).width;
+    const lx=Math.max(mx+tw/2+4,Math.min(mx+mw-tw/2-4,x));
+    const ly=y>my+mh-30?y-17:y+23;
+    ctx.fillStyle='rgba(255,250,240,.88)'; rr(lx-tw/2-5,ly-10,tw+10,14,7); ctx.fill();
+    text(short[l.id],lx,ly+1,10.5,ink,'center'); }
+  // objective beyond range: gold diamond pinned to the edge, pointing onward
+  if (edge&&p){ const {x,y,ang}=edge;
+    ctx.save(); ctx.translate(x,y); ctx.rotate(ang);
+    ctx.beginPath(); ctx.moveTo(13,0); ctx.lineTo(4,-6); ctx.lineTo(4,6); ctx.closePath();
+    ctx.fillStyle='#e8a33c'; ctx.fill(); ctx.strokeStyle='#6e4026'; ctx.lineWidth=1.4; ctx.stroke();
+    ctx.restore();
+    ctx.save(); ctx.translate(x,y); ctx.rotate(Math.PI/4);
+    ctx.fillStyle='#f59e0b'; ctx.fillRect(-8,-8,16,16);
+    ctx.strokeStyle='#6e4026'; ctx.lineWidth=2.6; ctx.strokeRect(-8,-8,16,16); ctx.restore();
+    text('◆',x,y+4.5,11,'#ffffff','center');
+    ctx.font='700 10.5px Georgia,serif';
+    const tw=ctx.measureText(short[p.id]).width;
+    const lx=Math.max(mx+tw/2+4,Math.min(mx+mw-tw/2-4,x));
+    const ly=y<my+34?y+24:y-16;
+    ctx.fillStyle='rgba(255,250,240,.9)'; rr(lx-tw/2-5,ly-10,tw+10,14,7); ctx.fill();
+    text(short[p.id],lx,ly+1,10.5,'#b45309','center'); }
+  // scale bar: 500 world units = 50 m, as the quest panel counts distance
+  const sbx=mx+12, sby=my+mh-11, sbw=500*s;
+  ctx.fillStyle='rgba(20,50,70,.55)'; rr(sbx-6,sby-19,sbw+12,25,8); ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,.9)'; ctx.lineWidth=2.4;
+  ctx.beginPath(); ctx.moveTo(sbx,sby); ctx.lineTo(sbx+sbw,sby);
+  ctx.moveTo(sbx,sby-4); ctx.lineTo(sbx,sby+4);
+  ctx.moveTo(sbx+sbw,sby-4); ctx.lineTo(sbx+sbw,sby+4); ctx.stroke();
+  text('50 m',sbx+sbw/2,sby-7,10,'#ffffff','center');
+  // courier dead centre: view cone in camera direction + arrow
+  ctx.beginPath(); ctx.moveTo(cx,cy);
+  ctx.arc(cx,cy,36,camYaw-.42,camYaw+.42); ctx.closePath();
+  ctx.fillStyle='rgba(255,255,255,.30)'; ctx.fill();
+  ctx.save(); ctx.translate(cx,cy); ctx.rotate(camYaw);
+  ctx.beginPath(); ctx.moveTo(13,0); ctx.lineTo(-9,-8); ctx.lineTo(-4.5,0); ctx.lineTo(-9,8); ctx.closePath();
+  ctx.fillStyle='#c73e2e'; ctx.fill(); ctx.strokeStyle='#ffffff'; ctx.lineWidth=2; ctx.stroke();
+  ctx.restore();
+  ctx.restore();
+  ctx.strokeStyle='rgba(110,64,38,.85)'; ctx.lineWidth=2; rr(mx,my,mw,mh,10); ctx.stroke();
+  text('◆ objective',1078,180,11.5,'#b45309');
+  text('M — full map',1252,180,11.5,ink,'right',400);
+}
 function drawHUD(){
   const q=objective(g), p=objectivePoint(g), body=g.mode==='sail'?g.boat:g.player;
   const ink='#4a2c1c', teal='#0e6b76', red='#b03224';
-  // ONE top parchment: quest (left) + compass strip (right), stitched divider.
-  panel(14,12,778,80);
-  iconJar(42,38,1.0);
-  text('SALTROAD',62,40,25,red); text('water courier',214,38,13,ink,'left',400);
-  ctx.beginPath(); ctx.moveTo(316,22); ctx.lineTo(346,29); ctx.lineTo(316,36); ctx.closePath();
-  ctx.fillStyle='#c73e2e'; ctx.fill();
+  // Familiar game layout, parchment skin: quest top-left, compass top-centre,
+  // minimap top-right, status bottom-left, controls bottom-centre, storm
+  // bottom-right. Every job its own panel with a real gap between panels,
+  // so one glance tells a player where each kind of information lives.
+  // --- quest panel (what + how far) ---
+  panel(14,12,360,86,0.90);
+  ctx.fillStyle=red; ctx.beginPath(); ctx.moveTo(30,24); ctx.lineTo(52,30); ctx.lineTo(30,38); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#6e4026'; ctx.fillRect(28,22,3,26);
+  text('SALTROAD · QUEST',60,36,13,red);
+  text(Math.min(g.quest+1,QUESTS.length)+' / '+QUESTS.length,356,36,12.5,teal,'right');
+  ctx.strokeStyle='rgba(110,64,38,.45)'; ctx.lineWidth=1.6;
+  ctx.beginPath(); ctx.moveTo(28,44); ctx.lineTo(356,44); ctx.stroke();
   if (q && p){ const d=Math.round(dist(body,p)/10);
     const arrow=relativeArrow(bearingTo(body,p), camYaw);
-    text(arrow+' '+q.text,30,64,17.5,ink);
-    text(d+' m '+compassPoint(bearingTo(body,p))+' · charcoal road · jars '+g.jars+'/2',30,82,13.5,teal,'left',400);
-  } else text('▸ Route complete — every town has water',30,68,17,ink);
-  ctx.strokeStyle='rgba(110,64,38,.55)'; ctx.lineWidth=2; ctx.setLineDash([6,5]);
-  ctx.beginPath(); ctx.moveTo(398,22); ctx.lineTo(398,82); ctx.stroke(); ctx.setLineDash([]);
-  iconCompass(428,52,0.95);
+    text(arrow+' '+q.text,30,64,16.5,ink);
+    text(d+' m '+compassPoint(bearingTo(body,p)),30,84,13,teal);
+    text('jars '+g.jars+' / 2',150,84,13,teal);
+    text('follow the causeway',228,84,12.5,ink,'left',400);
+  } else text('▸ Route complete — every town has water',30,66,16,ink);
+  // --- compass: FULLY transparent, no panel or background at all ---
+  // Cardinals, ticks, objective diamond and the wind marker float over the
+  // sky; dark outlines keep every mark readable against sky or brine.
   const cardinals=[['N',-Math.PI/2],['NE',-Math.PI/4],['E',0],['SE',Math.PI/4],
                    ['S',Math.PI/2],['SW',3*Math.PI/4],['W',Math.PI],['NW',-3*Math.PI/4]];
-  for (const [name,a] of cardinals){
-    let rel=a-camYaw; while(rel>Math.PI)rel-=Math.PI*2; while(rel<-Math.PI)rel+=Math.PI*2;
-    if (Math.abs(rel)>0.82) continue;
-    const cx=568+rel*128;
-    text(name,cx,42,name.length===1?19:14,name==='N'?red:ink,'center');
-    ctx.fillStyle='rgba(110,64,38,.75)'; ctx.fillRect(cx-1,48,2,9);
+  for (let i=-8;i<=8;i++){ const tx=640+i*21;
+    ctx.strokeStyle='rgba(23,18,43,.75)'; ctx.lineWidth=3.4;
+    ctx.beginPath(); ctx.moveTo(tx,40); ctx.lineTo(tx,i%2?46:50); ctx.stroke();
+    ctx.strokeStyle='rgba(255,243,214,.95)'; ctx.lineWidth=1.6;
+    ctx.beginPath(); ctx.moveTo(tx,40); ctx.lineTo(tx,i%2?46:50); ctx.stroke(); }
+  for (const [name,ang] of cardinals){
+    let rel=ang-camYaw; while(rel>Math.PI)rel-=Math.PI*2; while(rel<-Math.PI)rel+=Math.PI*2;
+    if (Math.abs(rel)>1.15) continue;
+    const cx=640+rel*168;
+    otext(name,cx,34,name.length===1?19:13,name==='N'?'#ff8a75':'#fff3d6','center');
   }
-  if (p){ let rel=bearingTo(body,p)-camYaw;
-    while(rel>Math.PI)rel-=Math.PI*2; while(rel<-Math.PI)rel+=Math.PI*2;
-    const cx=568+Math.max(-0.82,Math.min(0.82,rel))*128;
-    ctx.beginPath(); ctx.moveTo(cx,68); ctx.lineTo(cx-9,56); ctx.lineTo(cx+9,56); ctx.closePath();
-    ctx.fillStyle='#e8a33c'; ctx.fill(); ctx.strokeStyle='#6e4026'; ctx.lineWidth=1.4; ctx.stroke();
-    ctx.fillStyle='#147d8c'; rr(700,40,76,26,13); ctx.fill();
-    ctx.strokeStyle='#6e4026'; ctx.lineWidth=1.6; ctx.stroke();
-    text(Math.round(dist(body,p)/10)+' m',738,58,16,'#ffffff','center');
+  const relOf=a=>{ let r=a-camYaw; while(r>Math.PI)r-=Math.PI*2; while(r<-Math.PI)r+=Math.PI*2; return r; };
+  if (p){ const cx=640+Math.max(-1.15,Math.min(1.15,relOf(bearingTo(body,p))))*168;
+    ctx.save(); ctx.translate(cx,58); ctx.rotate(Math.PI/4);
+    ctx.fillStyle='#f59e0b'; ctx.fillRect(-7,-7,14,14);
+    ctx.strokeStyle='rgba(23,18,43,.9)'; ctx.lineWidth=2.4; ctx.strokeRect(-7,-7,14,14); ctx.restore(); }
+  // wind marker: teal arrow on the compass showing where the salt wind blows
+  { const cx=640+Math.max(-1.15,Math.min(1.15,relOf(g.wind.angle)))*168;
+    ctx.beginPath(); ctx.moveTo(cx,72); ctx.lineTo(cx-8,60); ctx.lineTo(cx+8,60); ctx.closePath();
+    ctx.fillStyle='#2ee6d6'; ctx.fill(); ctx.strokeStyle='rgba(23,18,43,.9)'; ctx.lineWidth=2; ctx.stroke();
+    otext('WIND',cx,88,11,'#2ee6d6','center'); }
+  // centre marker
+  ctx.fillStyle='#ff5a47'; ctx.beginPath(); ctx.moveTo(640,18); ctx.lineTo(633,8); ctx.lineTo(647,8); ctx.closePath();
+  ctx.fill(); ctx.strokeStyle='rgba(23,18,43,.9)'; ctx.lineWidth=1.6; ctx.stroke();
+  ctx.fillStyle='rgba(255,243,214,.95)'; ctx.fillRect(639,18,2,30);
+  // trim meter under the compass, also panel-free: catch the wind for speed
+  if (g.mode==='sail'){
+    const bw=240, bx=640-bw/2, by=134;
+    ctx.fillStyle='rgba(23,18,43,.45)'; rr(bx,by,bw,13,6); ctx.fill();
+    if (g.wind.trim>0.01){ ctx.fillStyle=g.wind.boost>0.15?'#2ee6d6':'#f59e0b';
+      rr(bx+2,by+2,(bw-4)*g.wind.trim,9,5); ctx.fill(); }
+    ctx.strokeStyle='rgba(255,243,214,.9)'; ctx.lineWidth=1.6; rr(bx,by,bw,13,6); ctx.stroke();
+    otext(g.wind.boost>0.15 ? 'WIND TRIM  +'+Math.round(g.wind.boost*60)+'% SPEED'
+                            : 'SHIFT — trim sail to the WIND',
+          640,by+30,13.5,g.wind.boost>0.15?'#2ee6d6':'#fff3d6','center');
   }
-  text('▲',568,82,12,red,'center');
-  // minimap parchment (slim, top-right)
-  panel(1096,12,170,126);
-  text('SALT SEA MAP',1181,33,13.5,red,'center');
-  const mx=1107,my=40,mw=148,mh=80;
-  ctx.fillStyle='#f3d29b'; rr(mx,my,mw,mh,9); ctx.fill();
-  ctx.strokeStyle='rgba(110,64,38,.8)'; ctx.lineWidth=2; ctx.stroke();
-  ctx.strokeStyle='rgba(38,52,68,.9)'; ctx.lineWidth=3.5;
-  for (const [a,b] of ROADS){ const A=landmark(a), B=landmark(b);
-    ctx.beginPath(); ctx.moveTo(mx+A.x/WORLD.w*mw,my+A.y/WORLD.h*mh);
-    ctx.lineTo(mx+B.x/WORLD.w*mw,my+B.y/WORLD.h*mh); ctx.stroke(); }
-  ctx.strokeStyle='rgba(20,125,140,.95)'; ctx.lineWidth=3; ctx.setLineDash([6,5]);
-  if (p){ ctx.beginPath(); ctx.moveTo(mx+body.x/WORLD.w*mw,my+body.y/WORLD.h*mh);
-    ctx.lineTo(mx+p.x/WORLD.w*mw,my+p.y/WORLD.h*mh); ctx.stroke(); } ctx.setLineDash([]);
-  for (const l of LANDMARKS){ ellipse(mx+l.x/WORLD.w*mw,my+l.y/WORLD.h*mh,6,6,'#ffffff'); ellipse(mx+l.x/WORLD.w*mw,my+l.y/WORLD.h*mh,4.5,4.5,l.color); }
-  ellipse(mx+body.x/WORLD.w*mw,my+body.y/WORLD.h*mh,6.5,6.5,'#c73e2e');
-  ellipse(mx+body.x/WORLD.w*mw,my+body.y/WORLD.h*mh,2.8,2.8,'#fff');
-  text('M — full map',1181,134,12.5,ink,'center',400);
-  // ONE bottom parchment bar: satchel | controls | storm, stitched dividers.
-  panel(14,704,1252,84);
-  iconJar(42,732,0.95, g.parched?'#c73e2e':'#2a7fbf');
-  text(g.parched?'PARCHED':'Thirst',60,726,15,g.parched?red:ink);
-  ctx.fillStyle='rgba(110,64,38,.28)'; rr(122,714,150,13,6); ctx.fill();
-  ctx.fillStyle=g.thirst>30?'#17a2a8':'#e2574c'; rr(122,714,150*g.thirst/100,13,6); ctx.fill();
-  ctx.strokeStyle='rgba(110,64,38,.7)'; ctx.lineWidth=1.4; rr(122,714,150,13,6); ctx.stroke();
-  text('◉ '+g.shells+' shells   ✿ '+g.roses+'/12 roses',30,754,16,ink);
-  text(g.parched?'Drink at water — half speed':(g.mode==='sail'?'E — leave the boat':'E — board / talk / fill / deliver'),30,776,14,g.parched?red:teal,'left',400);
-  ctx.strokeStyle='rgba(110,64,38,.55)'; ctx.lineWidth=2; ctx.setLineDash([6,5]);
-  ctx.beginPath(); ctx.moveTo(302,714); ctx.lineTo(302,778); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(978,714); ctx.lineTo(978,778); ctx.stroke(); ctx.setLineDash([]);
-  iconBoat(640,730,1.0);
-  text('W A S D  '+(g.mode==='sail'?'sail':'walk')+'   ·   SHIFT run   ·   E '+(g.mode==='sail'?'leave boat':'board / talk')+
-       '   ·   drag look   ·   M map',640,770,17,ink,'center');
+  drawMinimap(body,p);
+  // --- status panel bottom-left (dialog box takes the bottom when open) ---
+  if (!g.dialog){ panel(14,728,272,60,0.78);
+  iconJar(40,758,0.95, g.parched?'#c73e2e':'#2a7fbf');
+  text(g.parched?'PARCHED':'Thirst',62,752,14,g.parched?red:ink);
+  ctx.fillStyle='rgba(110,64,38,.28)'; rr(118,741,150,11,5); ctx.fill();
+  ctx.fillStyle=g.thirst>30?'#17a2a8':'#e2574c'; rr(118,741,150*g.thirst/100,11,5); ctx.fill();
+  ctx.strokeStyle='rgba(110,64,38,.7)'; ctx.lineWidth=1.3; rr(118,741,150,11,5); ctx.stroke();
+  text('◉ '+g.shells+' shells',62,778,14.5,ink);
+  text('✿ '+g.roses+' / 12 roses',170,778,14.5,ink);
+  // --- controls pill bottom-centre ---
+  panel(425,738,430,50,0.78);
+  iconBoat(458,760,0.75);
+  text('W A S D '+(g.mode==='sail'?'sail':'walk')+'  ·  SHIFT '+(g.mode==='sail'?'trim wind':'run')+'  ·  E '+(g.mode==='sail'?'leave boat':'board / talk'),
+       656,760,14.5,ink,'center');
+  text('drag look  ·  M map',656,778,12.5,teal,'center',400);
+  // --- storm panel bottom-right ---
+  panel(994,728,272,60,0.78);
   const st=g.storm;
-  iconStorm(1012,738,1, st.phase==='calm');
-  text(st.phase==='calm'?'calm salt wind':st.phase==='warning'?'storm bell ringing':'SALT STORM',1036,734,17,
+  iconStorm(1026,758,0.95, st.phase==='calm');
+  text(st.phase==='calm'?'calm salt wind':st.phase==='warning'?'storm bell ringing':'SALT STORM',1052,752,15.5,
        st.phase==='calm'?teal:red);
   text(st.phase==='calm'?'next storm in '+Math.ceil(st.timer)+'s':Math.ceil(st.timer)+'s — shelter at a landmark',
-       1036,760,13.5,ink,'left',400);
+       1052,778,12.5,ink,'left',400); }
   if (g.toast && g.t<g.toast.until){
-    // small toast low-centre, clear of landmark labels and the top panels
-    ctx.font='700 18px Georgia,serif'; const tw=ctx.measureText(g.toast.text).width;
-    const ty=g.dialog?552:656;
-    panel(W/2-tw/2-22,ty,tw+44,38);
-    text(g.toast.text,W/2,ty+25,18,ink,'center'); }
-  if (g.dialog){ panel(190,606,560,84);
-    iconJar(222,648,1);
-    text(g.dialog.name,244,640,20,red); text('“'+g.dialog.line+'”',244,668,14.5,ink,'left',400); }
+    ctx.font='700 17px Georgia,serif'; const tw=ctx.measureText(g.toast.text).width;
+    const ty=g.dialog?556:684;
+    panel(W/2-tw/2-20,ty,tw+40,36,0.9);
+    text(g.toast.text,W/2,ty+24,17,ink,'center'); }
+  if (g.dialog) drawDialog();
+}
+
+// NPC dialog as a visual-novel HUD: portrait, name plate, role, spoken line
+// and a continue prompt in one wide box along the bottom of the frame.
+function drawDialog(){
+  const d=g.dialog, col=d.color||'#b6543f';
+  const x=150,y=606,w=980,h=158;
+  ctx.fillStyle='rgba(23,18,43,.42)'; rr(x+5,y+7,w,h,18); ctx.fill();
+  const gr=ctx.createLinearGradient(x,y,x,y+h);
+  gr.addColorStop(0,'rgba(43,32,54,.93)'); gr.addColorStop(1,'rgba(29,20,32,.95)');
+  ctx.fillStyle=gr; rr(x,y,w,h,18); ctx.fill();
+  ctx.strokeStyle='#c98a3c'; ctx.lineWidth=3; ctx.stroke();
+  ctx.strokeStyle='rgba(46,230,214,.55)'; ctx.lineWidth=1.4; ctx.setLineDash([7,5]);
+  rr(x+8,y+8,w-16,h-16,13); ctx.stroke(); ctx.setLineDash([]);
+  // portrait: framed bust in the speaker's own colours
+  const px=x+26,py=y+22,pw=118,ph=114;
+  ctx.fillStyle='#f7e8ca'; rr(px,py,pw,ph,12); ctx.fill();
+  ctx.save(); rr(px,py,pw,ph,12); ctx.clip();
+  const sky=ctx.createLinearGradient(px,py,px,py+ph);
+  sky.addColorStop(0,'#bfe8ff'); sky.addColorStop(1,'#f7e8ca');
+  ctx.fillStyle=sky; ctx.fillRect(px,py,pw,ph);
+  ctx.fillStyle=col; ctx.beginPath(); // cloak shoulders
+  ctx.moveTo(px+14,py+ph); ctx.quadraticCurveTo(px+pw/2,py+58,px+pw-14,py+ph); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#f2c79b'; ctx.beginPath(); ctx.arc(px+pw/2,py+52,27,0,7); ctx.fill(); // face
+  ctx.fillStyle='#4a2c1c'; // wide hat
+  ctx.beginPath(); ctx.ellipse(px+pw/2,py+34,44,10,0,0,7); ctx.fill();
+  rr(px+pw/2-24,py+8,48,28,9); ctx.fill();
+  ctx.fillStyle=col; ctx.fillRect(px+pw/2-24,py+28,48,7); // hat band
+  ctx.fillStyle='#2b1b2a';
+  ctx.beginPath(); ctx.arc(px+pw/2-10,py+52,3.2,0,7); ctx.arc(px+pw/2+10,py+52,3.2,0,7); ctx.fill();
+  ctx.strokeStyle='#8a4b2a'; ctx.lineWidth=2.4; ctx.beginPath(); // smile
+  ctx.arc(px+pw/2,py+60,9,Math.PI*0.15,Math.PI*0.85); ctx.stroke();
+  ctx.restore();
+  ctx.strokeStyle='#6e4026'; ctx.lineWidth=3; rr(px,py,pw,ph,12); ctx.stroke();
+  // name plate + role
+  ctx.font='700 22px Georgia,serif'; const nw=ctx.measureText(d.name).width;
+  ctx.fillStyle='#b03224'; rr(px+pw+22,y+20,nw+34,38,10); ctx.fill();
+  ctx.strokeStyle='#ffd166'; ctx.lineWidth=2; rr(px+pw+22,y+20,nw+34,38,10); ctx.stroke();
+  text(d.name,px+pw+39,y+47,22,'#fff3d6');
+  if (d.role) text(d.role,px+pw+70+nw,y+47,15,'#2ee6d6','left',400);
+  wrapText('“'+d.line+'”',px+pw+26,y+96,w-pw-90,21,'#fff8e7',29);
+  const pulse=0.65+0.35*Math.sin(g.t*5);
+  ctx.globalAlpha=pulse;
+  text('▼  E / click — continue',x+w-30,y+h-20,15,'#ffd166','right');
+  ctx.globalAlpha=1;
 }
 
 function drawMap(){
@@ -1018,27 +1344,32 @@ function drawMap(){
   text('THE SALT SEA — courier route map',640,112,34,'#b03224','center');
   const mx=140,my=140,mw=1000,mh=520;
   const grad=ctx.createLinearGradient(mx,my,mx+mw,my+mh);
-  grad.addColorStop(0,'#f3d3b8'); grad.addColorStop(0.45,'#f6dfae'); grad.addColorStop(1,'#eebd7c');
+  grad.addColorStop(0,'#0a6d91'); grad.addColorStop(0.45,'#0d8cab'); grad.addColorStop(1,'#075a7d');
   ctx.fillStyle=grad; rr(mx,my,mw,mh,18); ctx.fill();
   ctx.save(); rr(mx,my,mw,mh,18); ctx.clip();
   for (let i=0;i<22;i++){ const x=mx+((i*197)%mw), y=my+((i*131)%mh);
-    ctx.strokeStyle='rgba(168,90,56,.10)'; ctx.lineWidth=2;
+    ctx.strokeStyle='rgba(191,247,239,.16)'; ctx.lineWidth=2;
     ctx.beginPath(); ctx.ellipse(x,y,54+(i%5)*22,24+(i%4)*12,i*0.7,0,7); ctx.stroke(); }
-  ctx.fillStyle='rgba(23,162,168,.20)';
-  for (const l of LANDMARKS) if(l.kind==='water'){
-    ctx.beginPath(); ctx.ellipse(mx+l.x/WORLD.w*mw,my+l.y/WORLD.h*mh,64,38,0,0,7); ctx.fill(); }
+  for (const l of LANDMARKS){
+    ctx.beginPath(); ctx.ellipse(mx+l.x/WORLD.w*mw,my+l.y/WORLD.h*mh,76,46,0,0,7);
+    ctx.fillStyle='rgba(255,250,240,.96)'; ctx.fill();
+    ctx.beginPath(); ctx.ellipse(mx+l.x/WORLD.w*mw,my+l.y/WORLD.h*mh,88,54,0,0,7);
+    ctx.strokeStyle='rgba(255,255,255,.75)'; ctx.lineWidth=4; ctx.stroke();
+    if(l.kind==='water'){ ctx.beginPath(); ctx.ellipse(mx+l.x/WORLD.w*mw,my+l.y/WORLD.h*mh,42,25,0,0,7);
+      ctx.fillStyle='rgba(0,194,216,.9)'; ctx.fill(); } }
   ctx.restore();
   ctx.strokeStyle='rgba(255,252,240,.45)'; ctx.lineWidth=2;
   for (const c of cracks.slice(0,16)){ const x=mx+c.x/WORLD.w*mw, y=my+c.y/WORLD.h*mh;
     ctx.beginPath(); ctx.ellipse(x,y,22+c.r*26,10+c.r*12,c.a,0,7); ctx.stroke(); }
   const route=['port','oasis','spire','oasis','chapel','well','light','dunes','oasis','gate','port'];
-  ctx.strokeStyle='rgba(38,52,68,.92)'; ctx.lineWidth=12; ctx.beginPath();
+  ctx.strokeStyle='rgba(255,247,223,.96)'; ctx.lineWidth=12; ctx.beginPath();
   for (const [a,b] of ROADS){ const A=landmark(a), B=landmark(b);
     ctx.moveTo(mx+A.x/WORLD.w*mw,my+A.y/WORLD.h*mh);
     ctx.lineTo(mx+B.x/WORLD.w*mw,my+B.y/WORLD.h*mh); } ctx.stroke();
   ctx.strokeStyle='#147d8c'; ctx.lineWidth=6; ctx.setLineDash([16,12]); ctx.beginPath();
   route.forEach((id,i)=>{ const l=landmark(id), x=mx+l.x/WORLD.w*mw, y=my+l.y/WORLD.h*mh;
     i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.stroke(); ctx.setLineDash([]);
+  text('∩ Whale Ribs',mx+WHALE.x/WORLD.w*mw-62,my+WHALE.y/WORLD.h*mh-16,17,'#ffffff','center');
   const objL=objectivePoint(g);
   for (const l of LANDMARKS){ const x=mx+l.x/WORLD.w*mw, y=my+l.y/WORLD.h*mh;
     if (l===objL){ ctx.beginPath(); ctx.arc(x,y,27+Math.sin(g.t*3.4)*3,0,7);
@@ -1046,7 +1377,7 @@ function drawMap(){
     ellipse(x,y,22,22,l.color); ellipse(x,y,18,18,'rgba(43,27,42,.95)');
     const icon=l.kind==='water'?'≈':l.kind==='town'?'⌂':l.kind==='dunes'?'▲':l.kind==='gate'?'∩':'♜';
     text(icon,x,y+7,19,l.kind==='water'?'#2ee6d6':'#ffd166','center');
-    text(l.name,x,y-28,19,'#4a2c1c','center'); }
+    text(l.name,x,y-34,19,'#174b5c','center'); }
   const body=g.mode==='sail'?g.boat:g.player;
   ellipse(mx+body.x/WORLD.w*mw,my+body.y/WORLD.h*mh,13,13,'#c73e2e');
   text('YOU',mx+body.x/WORLD.w*mw,my+body.y/WORLD.h*mh+34,16,'#c73e2e','center');
@@ -1057,10 +1388,10 @@ function drawStart(){
   ctx.fillStyle='rgba(29,20,32,.45)'; ctx.fillRect(0,0,W,H);
   panel(290,196,700,392);
   iconBoat(640,222,1.6); text('SALTROAD',640,292,76,'#b03224','center');
-  text('Carry water across a dried sea, before the white storm.',640,340,24,'#4a2c1c','center',400);
-  text('Sail the red boat between oasis, tower, chapel and lighthouse.',640,382,20,'#6e4026','center',400);
-  text('Follow the charcoal road and gold arrows to the beacon.',640,428,21,'#0e6b76','center');
-  const caps=[['W A S D','move / sail'],['SHIFT','run'],['E','board · talk · fill'],['DRAG','look around'],['M','map']];
+  text('The sea returned as brine. Sweet water is still scarce.',640,340,24,'#4a2c1c','center',400);
+  text('Sail under the whale ribs, salt island to salt island.',640,382,20,'#6e4026','center',400);
+  text('Follow the white causeway and gold arrows to the beacon.',640,428,21,'#0e6b76','center');
+  const caps=[['W A S D','move / sail'],['SHIFT','run · trim wind'],['E','board · talk · fill'],['DRAG','look around'],['M','map']];
   caps.forEach(([k,label],i)=>{ const x=356+i*142;
     ctx.fillStyle='#fff3d6'; rr(x-58,448,116,38,10); ctx.fill();
     text(k,x,474,18,'#4a2c1c','center');
@@ -1087,7 +1418,8 @@ function render(){
   buildSaltTexture();
   buildDecor();
   buildRoadPosts();
-  groundShadow(g.boat.x,g.boat.y,285,92);
+  buildWhale();
+  groundShadow(g.boat.x,g.boat.y,245,80);
   if (g.mode==='walk') groundShadow(g.player.x,g.player.y,78,30);
   buildBoat();
   const colors = ['#b6543f','#177e89','#7a4a8c','#c73e2e','#2a7fbf'];
@@ -1099,12 +1431,18 @@ function render(){
     voxelPerson(p.x, p.y, 1.3, '#2b2fd6', p.walk, yaw, true, true);
   }
   drawRoute3D();
-  if (g.storm.phase === 'storm') drawStorm3D();
+  if (g.storm.phase === 'storm') buildStormWall(g.storm.x, 1);
+  else if (g.storm.phase === 'warning') buildStormWall(CAM.body.x - 880, 1);
   scene.sort((a,b) => b.f - a.f);
   for (const item of scene){ FOG_SCALE = item.fogScale; OUTLINE = item.outline; item.fn(); }
   FOG_SCALE = 1; OUTLINE = 0;
   drawRouteOverlay();
-  if (g.storm.phase === 'warning') drawStorm3D();
+  if (g.mode==='sail' && g.wind && g.wind.boost>0.25){ // speed streaks: wind caught
+    ctx.strokeStyle='rgba(255,255,255,'+(0.35*g.wind.boost)+')'; ctx.lineWidth=3; ctx.lineCap='round';
+    for (let i=0;i<14;i++){ const yy=180+((i*97+g.t*900)%430), xx=((i*331+g.t*1400)%1500)-110;
+      ctx.beginPath(); ctx.moveTo(xx,yy); ctx.lineTo(xx+70+g.wind.boost*90,yy+8); ctx.stroke(); }
+    ctx.lineCap='butt'; }
+  if (g.storm.phase !== 'calm') drawStormOverlay();
   if (g.mapOpen) drawMap();
   else { drawLabels(); drawHUD(); }
   if (!g.started) drawStart();
@@ -1120,16 +1458,19 @@ function frame(now){
 // Deterministic screenshot states: real game states, posed for the four frames.
 function poseShot(n){
   g.started=true;
-  if (n==='1'){ // centred behind the boat on the road: oasis + beacon ahead, tower beyond
-    g.mode='sail'; g.boat.x=1450; g.boat.y=2500; g.boat.angle=-0.64; g.boat.vx=0; g.boat.vy=0;
-    g.player.x=g.boat.x; g.player.y=g.boat.y; g.quest=0; g.jars=0; g.shells=10; g.roses=1; g.dayT=.3;
-    camYaw = camYawTarget = -0.64; camPitch = 0.31;
-    toast('Follow the road — fill your jars at Teal Oasis');
+  if (n==='1'){ // side-back profile on open salt: red sail + courier left, teal oasis
+    // ahead-right, Saltspire on the horizon, white storm wall looming in from the west
+    g.mode='sail'; g.boat.x=1190; g.boat.y=2425; g.boat.angle=-0.23;
+    g.boat.vx=Math.cos(-0.23)*640; g.boat.vy=Math.sin(-0.23)*640; // under way, wind caught: wake streaming
+    g.wind={angle:-0.23,trim:0.88,boost:0.95,aligned:true};
+    g.player.x=g.boat.x; g.player.y=g.boat.y; g.quest=0; g.jars=0; g.shells=10; g.roses=1; g.dayT=.44;
+    g.storm={phase:'warning',timer:18,x:-900};
+    camYaw = camYawTarget = -1.10; camPitch = 0.26; camDist = 940; camFocal = 780;
   } else if (n==='2'){ // on foot in Port Saffron, talking to Keeper Mina
     g.mode='walk'; g.player.x=860; g.player.y=2420; g.player.face=1; g.player.vx=0; g.player.vy=0; g.boat.x=1500; g.boat.y=2160; g.boat.angle=-0.5; g.boat.vx=0; g.boat.vy=0;
     g.quest=0; g.shells=10; g.roses=1; g.dayT=.36;
     camYaw = camYawTarget = -0.72; camPitch = 0.31;
-    g.dialog={name:'Keeper Mina',line:'Fill at Teal Oasis, then run for Saltspire. The bell will tell you the rest.'};
+    g.dialog={name:'Keeper Mina',role:'Harbour keeper',color:'#b6543f',line:'Fill at Teal Oasis, then run for Saltspire. Trim your sail to the wind, courier — the bell will tell you the rest.'};
   } else if (n==='3'){ // full route map over the voxel world
     g.mode='sail'; g.boat.x=2050; g.boat.y=2050; g.player.x=2050; g.player.y=2050;
     g.quest=3; g.jars=2; g.shells=95; g.roses=6; g.mapOpen=true;

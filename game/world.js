@@ -14,11 +14,11 @@ const LANDMARKS = [
   { id:'light',   name:'Last Water Lighthouse',x:3980,y:1180, kind:'light',  color:'#d90429', blurb:'Its lamp burns blue when the storm is near.' },
 ];
 const NPCS = [
-  { name:'Keeper Mina', at:'port',   dx:90,  dy:40,  line:'Fill at Teal Oasis, then run for Saltspire. The bell will tell you the rest.' },
-  { name:'Old Tam',     at:'oasis',  dx:-120,dy:70,  line:'Sweet water, courier. Take two jars — the tower folk count every drop.' },
-  { name:'Sister Brine',at:'chapel', dx:80,  dy:-30, line:'Leave a blue bottle, take a blessing. The salt remembers kindness.' },
-  { name:'Warden Io',   at:'spire',  dx:-90, dy:90,  line:'You beat the white wind. The chapel is thirsty next.' },
-  { name:'Lampkeeper',  at:'light',  dx:-80, dy:60,  line:'Blue lamp, white storm. Shelter under my light when it howls.' },
+  { name:'Keeper Mina', role:'Harbour keeper', color:'#b6543f', at:'port',   dx:90,  dy:40,  line:'Fill at Teal Oasis, then run for Saltspire. The bell will tell you the rest.' },
+  { name:'Old Tam',     role:'Spring tender',  color:'#177e89', at:'oasis',  dx:-120,dy:70,  line:'Sweet water, courier. Take two jars — the tower folk count every drop.' },
+  { name:'Sister Brine',role:'Chapel sister',  color:'#7a4a8c', at:'chapel', dx:80,  dy:-30, line:'Leave a blue bottle, take a blessing. The salt remembers kindness.' },
+  { name:'Warden Io',   role:'Tower warden',   color:'#c73e2e', at:'spire',  dx:-90, dy:90,  line:'You beat the white wind. The chapel is thirsty next.' },
+  { name:'Lampkeeper',  role:'Lighthouse keeper', color:'#2a7fbf', at:'light', dx:-80, dy:60, line:'Blue lamp, white storm. Shelter under my light when it howls.' },
 ];
 // Five-stage delivery route: fill, deliver, fill, deliver... across the whole map.
 const QUESTS = [
@@ -81,18 +81,37 @@ function newGame(){
     boat:   { x: 880, y: 2240, vx:0, vy:0, angle: -0.5, sail: 1 },
     quest: 0, jars: 0, shells: 0, roses: 0, thirst: 100, parched: false,
     storm: { phase: 'calm', timer: 150, x: -900 }, // calm -> warning -> storm -> calm
+    // The signature mechanic beyond plain sailing: a shifting salt wind.
+    // Hold trim (Shift) while sailing with the wind astern and the lateen
+    // sail catches it — real extra speed, shown on the compass wind marker
+    // and the trim meter. Into the wind, trimming gains nothing.
+    wind: { angle: -0.35, trim: 0, boost: 0, aligned: false },
     dialog: null, toast: null, marker: null, mapOpen: false, started: false, won: false,
     rosesAt: scatter(777, 12, 260).map(p => ({...p, taken:false})),
   };
 }
 function objective(g){ return g.quest < QUESTS.length ? QUESTS[g.quest] : null; }
 function objectivePoint(g){ const q = objective(g); return q ? landmark(q.at) : null; }
-// One simulation step. input: {x,y} move vector, sprint bool. Returns event strings.
+// How squarely a heading runs with the wind: 1 = dead astern, -1 = headwind.
+function windAlignment(heading, windAngle){ return Math.cos(heading - windAngle); }
+// One simulation step. input: {x,y} move vector, sprint/trim bools. Returns events.
 function stepGame(g, dt, input){
   const ev = []; g.t += dt; g.dayT = (g.dayT + dt/240) % 1;
   // Parched (thirst 0): clear consequence, never death — legs/sail drag until you drink.
   const drag = g.parched ? (g.mode==='sail' ? 0.62 : 0.45) : 1;
-  const speed = (g.mode === 'sail' ? 430 : (input.sprint ? 265 : 175)) * drag;
+  // Salt wind veers slowly and deterministically; trimming into it boosts.
+  g.wind.angle = -0.35 + Math.sin(g.t / 38) * 0.9;
+  const heading = Math.hypot(input.x, input.y) > 0.1
+    ? Math.atan2(input.y, input.x) : g.boat.angle;
+  const align = windAlignment(heading, g.wind.angle);
+  g.wind.aligned = g.mode === 'sail' && !!input.trim && align > 0.35;
+  const boostTarget = g.wind.aligned ? (align - 0.35) / 0.65 : 0;
+  const rate = boostTarget > g.wind.boost ? 2.2 : 0.7; // gust lingers a breath
+  g.wind.boost += (boostTarget - g.wind.boost) * Math.min(1, rate * dt);
+  if (g.wind.boost > 0.15) g.wind.trim = Math.min(1, g.wind.trim + dt * 0.45 * g.wind.boost);
+  else g.wind.trim = Math.max(0, g.wind.trim - dt * 0.12);
+  const speed = (g.mode === 'sail' ? 430 * (1 + 0.6 * g.wind.boost)
+                                   : (input.sprint ? 265 : 175)) * drag;
   const body = g.mode === 'sail' ? g.boat : g.player;
   const accel = g.mode === 'sail' ? 1.6 : 10;
   body.vx += (input.x*speed - body.vx) * Math.min(1, accel*dt);
@@ -139,9 +158,9 @@ function interact(g){
     }
   }
   for (const n of NPCS){ const l = landmark(n.at);
-    if (dist(p, {x:l.x+n.dx, y:l.y+n.dy}) < 95){ g.dialog = { name:n.name, line:n.line }; return 'talk'; } }
+    if (dist(p, {x:l.x+n.dx, y:l.y+n.dy}) < 95){ g.dialog = { name:n.name, role:n.role, color:n.color, line:n.line }; return 'talk'; } }
   if (dist(p, g.boat) < 150){ g.mode='sail'; return 'board-boat'; }
   for (const l of LANDMARKS) if (l.kind === 'water' && dist(p, l) < 190){ g.thirst = 100; g.parched=false; return 'drink'; }
   return null;
 }
-if (typeof module !== 'undefined') module.exports = { WORLD, LANDMARKS, NPCS, QUESTS, COLLIDERS, landmark, dist, bearingTo, compassPoint, relativeArrow, scatter, newGame, objective, objectivePoint, stepGame, interact };
+if (typeof module !== 'undefined') module.exports = { WORLD, LANDMARKS, NPCS, QUESTS, COLLIDERS, landmark, dist, bearingTo, compassPoint, relativeArrow, windAlignment, scatter, newGame, objective, objectivePoint, stepGame, interact };
