@@ -1,4 +1,4 @@
-// SALTROAD app: a voxel 3D shallow brine ocean seen in centred third person behind the courier.
+// SALTWAKE app: a voxel 3D shallow brine ocean seen in centred third person behind the courier.
 // The sea returned, but it is salt water: white salt islands and causeways cross a
 // turquoise brine ocean, while sweet water still lives only at the oasis and well.
 // Custom software voxel renderer on canvas 2D (no library, no network): terrain columns,
@@ -13,7 +13,9 @@ const keys = {}, mouse = { x: W/2, y: H/2, down:false };
 let last = performance.now(), audio = null;
 // Camera: over-the-shoulder third person. yaw = heading the camera looks along (world angle,
 // x east / y south), smoothed toward travel direction; mouse drag orbits it by hand.
-let camYaw = -0.6, camYawTarget = -0.6, camPitch = 0.38, camDist = 0, camFocal = 760;
+let camYaw = -0.6, camYawTarget = -0.6, camPitch = 0.44, camDist = 0, camFocal = 720;
+let lookout = false; // standing on the Saltspire balcony, gazing over the salt sea
+const WATER_Z = -24; // brine surface: hulls sit in it, islands rise clear of it
 const crystals = scatter(4242, 90, 60), tufts = scatter(991, 110, 50), cracks = scatter(1234, 260, 40), rocks = scatter(5150, 70, 60);
 const pans = scatter(777, 90, 90); // coloured salt pans off the road: free-roam detail, not corridor walls
 const pools = scatter(31337, 34, 220), ruins = scatter(2718, 15, 260),
@@ -100,6 +102,20 @@ function noise(x, y){
   return hash2(ix,iy)*(1-sx)*(1-sy) + hash2(ix+1,iy)*sx*(1-sy) + hash2(ix,iy+1)*(1-sx)*sy + hash2(ix+1,iy+1)*sx*sy;
 }
 const ROADS = [['port','oasis'],['oasis','spire'],['spire','well'],['well','light'],['oasis','chapel'],['chapel','gate'],['oasis','dunes'],['dunes','light']];
+// THE WHALE RIBS stand on their own gold sand island. The sailing route does
+// NOT enter the ribcage: buoys and chevrons bend through the open brine
+// channel south of the island, so boat, island and route read separately.
+const WHALE = { x: 1640, y: 2110, yaw: -0.23 };
+const WHALE_CHANNEL = { x: 1660, y: 2760 }; // buoy waypoint in open water, south of the island
+function whaleNorm(x, y){ // <1 inside the whale island ellipse (560 x 300, rotated)
+  const dx=x-WHALE.x, dy=y-WHALE.y, c=Math.cos(-WHALE.yaw), sn=Math.sin(-WHALE.yaw);
+  const lx=dx*c-dy*sn, ly=dx*sn+dy*c;
+  return Math.hypot(lx/560, ly/300);
+}
+function roadPoints(a, b){ // port<->oasis bends around the whale island, never through it
+  const A=landmark(a), B=landmark(b);
+  return (a==='port'&&b==='oasis')||(a==='oasis'&&b==='port') ? [A, WHALE_CHANNEL, B] : [A, B];
+}
 function roadDist(x, y){
   let best = 1e9;
   for (const [a,b] of ROADS){ const A = landmark(a), B = landmark(b);
@@ -119,17 +135,17 @@ function groundH(x, y){
   if (cd < 620) h = Math.max(h, -10 + (1-cd/620) * 72);     // chapel island
   for (const l of LANDMARKS){
     const d = Math.hypot(x-l.x, y-l.y);
-    if (d < 560){
-      const island = 58*Math.pow(Math.max(0,1-d/560),1.28) - 20;
+    if (d < 620){
+      const island = 82*Math.pow(Math.max(0,1-d/620),1.12) - 18;
       h = Math.max(h, island);                                // white salt island plateau
     }
   }
-  // The old road survives as a narrow white salt causeway just above the brine.
-  const rd = roadDist(x, y);
-  if (rd < 150){
-    const t = Math.max(0, (rd-64)/86);
-    h = Math.max(h, 24*(1-t) - 10*t);
-  }
+  // Whale island: a flat gold sand plateau the ribcage stands on, ringed by
+  // foam, with a clear deep-brine channel between its shore and the route.
+  const wn = whaleNorm(x, y);
+  if (wn < 0.88) h = Math.max(h, 44);
+  else if (wn < 1.06) h = Math.max(h, 44 - (wn-0.88)/0.18*76); // shore slopes into the brine
+  // No causeway: the brine itself is the route, marked only by floating buoys.
   return Math.round(h/8)*8;
 }
 // ---------- 3D projection ----------
@@ -143,18 +159,20 @@ function setupCamera(){
   let d = camYawTarget - camYaw;
   while (d > Math.PI) d -= Math.PI*2; while (d < -Math.PI) d += Math.PI*2;
   camYaw += d * 0.06;
-  const dist = camDist || (g.mode==='sail' ? 905 : 770);
+  const dist = camDist || (g.mode==='sail' ? 1180 : 980);
   const fx = Math.cos(camYaw), fy = Math.sin(camYaw);
-  const gz = groundH(body.x, body.y);
+  const gz = lookout ? groundH(landmark('spire').x, landmark('spire').y) + 628
+                     : groundH(body.x, body.y);
   // Centred third person: courier/boat whole in the middle-lower frame,
   // facing up-screen, road and objective ahead in the same lane.
-  const side = g.mode==='sail' ? 130 : 0; // slight offset so sail profile reads, still centred
+  const side = lookout ? 330 : g.mode==='sail' ? 130 : 0; // vista: courier left foreground, landscape open
   CAM = {
     x: body.x - fx*dist - fy*side, y: body.y - fy*dist + fx*side,
     z: gz + dist*Math.tan(camPitch) + 70,
-    fx, fy, rx: -fy, ry: fx, focal: camFocal, horizon: H*0.365,
+    fx, fy, rx: -fy, ry: fx, focal: camFocal, horizon: H*0.32,
     body, gz,
   };
+  if (lookout) CAM.horizon = H*0.30;
 }
 // Project world point (x east, y south, z up). Returns [screenX, screenY, depth] or null behind.
 function proj(x, y, z){
@@ -174,7 +192,9 @@ function dayMix(){
 }
 let FOG = [246, 222, 180], LIGHT = 1, FOG_SCALE = 1, OUTLINE = 0;
 function fogged(colorArr, depth){
-  const t = Math.max(0, Math.min(0.9, (depth - 650) / 2400 * FOG_SCALE));
+  // Vista clarity in every frame: fog stays thin and blue-grey, capped low,
+  // so distant gold islands and deep brine never melt into one cream blur.
+  const t = Math.max(0, Math.min(0.34, (depth - 900) / 6200 * FOG_SCALE));
   return mix(colorArr, FOG, t);
 }
 // Draw one axis-aligned voxel box. Faces shaded by direction (sun from the south-east),
@@ -219,7 +239,7 @@ let scene = [];
 function addItem(x, y, fn, fogScale, outline){
   const dx = x - CAM.x, dy = y - CAM.y;
   const f = dx*CAM.fx + dy*CAM.fy;
-  if (f < 150 || f > 3400) return; // nothing looms over the camera
+  if (f < 150 || f > 5400) return; // nothing looms over the camera
   const r = dx*CAM.rx + dy*CAM.ry;
   if (Math.abs(r) > f*1.35 + 500) return;
   scene.push({ f, fn, fogScale: fogScale==null?1:fogScale, outline: outline||0 });
@@ -229,7 +249,7 @@ function drawSky(){
   let top = mix([30,102,178], [24,28,72], night), mid = mix([96,186,226], [70,66,110], night);
   let low = mix([250,228,178], [120,84,84], night);
   low = mix(low, [255,150,84], warm*0.55); mid = mix(mid, [255,190,130], warm*0.3);
-  FOG = mix(low, [174,226,228], g.storm.phase==='storm' ? 0.66 : 0.46);
+  FOG = mix([150,208,226], low, g.storm.phase==='storm' ? 0.30 : 0.16);
   LIGHT = 1 - night*0.45;
   const grad = ctx.createLinearGradient(0,0,0,H);
   grad.addColorStop(0, css(top)); grad.addColorStop(0.42, css(mid));
@@ -259,46 +279,56 @@ function drawSky(){
       ctx.ellipse(cxp + j*36 - 70, cyp + Math.sin(j*1.7+i)*6, 46-j*4, 13-(j%2)*3, 0, 0, 7); ctx.fill(); }
   }
 }
-function terrainColor(x, y, h){
-  const rd = roadDist(x,y);
-  let nearest = 1e9, waterNear = 1e9;
+function terrainColor(x, y, h, nearestKnown){
+  let nearest = nearestKnown==null ? 1e9 : nearestKnown, waterNear = 1e9;
   for (const l of LANDMARKS){
     const d = Math.hypot(x-l.x, y-l.y);
     nearest = Math.min(nearest, d);
     if (l.kind==='water') waterNear = Math.min(waterNear, d);
   }
-  // Sweet-water springs glow inside their white salt islands.
-  if (waterNear < 250) return waterNear < 188 ? '#00c2d8' : '#f7fbf0';
-  // Causeway: bone-white salt spine with a dark wet edge, readable over blue water.
-  if (rd < 42) return '#fff7df';
-  if (rd < 76) return '#174b5c';
-  // Island shores: white salt crust, then a foam lace line before open brine.
-  if (nearest < 292) return hash2(Math.round(x/115),Math.round(y/115)) > 0.42 ? '#fffaf0' : '#f4ead2';
-  if (nearest < 372) return '#eafbf4';
-  if (nearest < 452) return '#8fe3dc';
+  // Sweet-water springs glow inside their sand islands.
+  if (waterNear < 250) return waterNear < 188 ? '#00a8c8' : '#eec27a';
   const v = hash2(Math.round(x/115), Math.round(y/115));
+  const wn = whaleNorm(x, y);
+  if (wn < 0.84) return v > 0.42 ? '#f0c96e' : '#e7b95c';   // whale island dry gold sand
+  if (wn < 0.96) return v > 0.5 ? '#dfae54' : '#d29f45';    // whale island shore
+  if (wn < 1.05) return '#ffffff';                          // foam ring around the island
+  if (wn < 1.20) return '#0b7d9b';                          // shallow band, still clearly water
+  // Sand islands are warm gold, unmistakably land; a white foam ring and a
+  // bright shallow band separate them from the deep blue brine.
+  if (nearest < 255) return v > 0.42 ? '#f0c96e' : '#e7b95c';   // dry gold sand crown
+  if (nearest < 335) return v > 0.5 ? '#dfae54' : '#d29f45';    // shore gold sand
+  if (nearest < 370) return '#ffffff';                          // foam ring
+  if (nearest < 424) return '#0b7d9b';                          // shallow band, still clearly water
+  if (h > 8) return v > 0.45 ? '#e2b45e' : '#d6a44c';           // stray sandbars read as sand
   const swell = noise(x/640+9, y/640+3), grain = noise(x/260+31, y/260+17);
-  const bloom = noise(x/1050+21, y/1050+8);
-  if (h > 54) return v > 0.5 ? '#f7e7c3' : '#efd9ae';          // dry island crowns
-  if (h > 8) return v > 0.45 ? '#fff6df' : '#f2e7cb';          // salt shoals breaking surface
-  if (bloom > 0.79) return v > 0.5 ? '#e99bb4' : '#d97b9c';    // rose brine bloom, not tropical blue
-  if (bloom < 0.15) return v > 0.5 ? '#69d2b8' : '#45bda8';    // mint algae shallows
-  if (swell > 0.76) return v > 0.48 ? '#35c4cf' : '#20aec4';   // sunlit wave facets
-  if (swell < 0.22) return v > 0.5 ? '#075a7d' : '#064d73';    // deep brine channels
-  if (grain > 0.84) return '#bff7ef';                          // salt foam flecks
-  if (grain < 0.12) return '#0a6d91';
-  return v > 0.62 ? '#0d8cab' : v > 0.3 ? '#087b9d' : '#0a7295';
+  const vSea = hash2(Math.round(x/276), Math.round(y/276));
+  if (swell > 0.78) return vSea > 0.48 ? '#086f92' : '#076584';    // sunlit wave facets
+  if (swell < 0.2) return vSea > 0.5 ? '#054e78' : '#064a72';      // deep brine channels
+  if (grain > 0.94) return '#2f9db8';                           // sparse foam flecks, never pale checker
+  return vSea > 0.62 ? '#065f8c' : vSea > 0.3 ? '#05567f' : '#06527a'; // deep blue brine
 }
 function buildTerrain(){
-  const CELL = 92, R = 17;
-  const bx = Math.round(CAM.body.x/CELL), by = Math.round(CAM.body.y/CELL);
+  const CELL = 92, R = lookout ? 31 : 25;
+  const cxw = CAM.body.x + CAM.fx*(lookout ? 950 : 700), cyw = CAM.body.y + CAM.fy*(lookout ? 950 : 700);
+  const bx = Math.round(cxw/CELL), by = Math.round(cyw/CELL);
   for (let iy = by-R; iy <= by+R; iy++) for (let ix = bx-R; ix <= bx+R; ix++){
     const x = ix*CELL, y = iy*CELL;
     if (x < -200 || y < -200 || x > WORLD.w+200 || y > WORLD.h+200) continue;
+    const fD = (x-CAM.x)*CAM.fx + (y-CAM.y)*CAM.fy, rD = (x-CAM.x)*CAM.rx + (y-CAM.y)*CAM.ry;
+    if (fD < 120 || fD > 5400 || Math.abs(rD) > fD*1.35 + 500) continue; // frustum cull before height work
     let h = groundH(x, y);
+    // One fixed waterline: every open-brine cell tops out exactly at WATER_Z,
+    // so terrain can never painter-cover a hull or make the boat look sunk.
+    let nearest = 1e9; for (const l of LANDMARKS) nearest = Math.min(nearest, Math.hypot(x-l.x, y-l.y));
+    const wn = whaleNorm(x, y);
+    if (wn < 1.0) { /* whale island stands clear of the brine */ }
+    else if (wn < 1.08) h = Math.min(h, WATER_Z + 5); // foam ring laps the whale shore
+    else if (nearest >= 370) h = WATER_Z;
+    else if (nearest >= 335) h = Math.min(h, WATER_Z + 5); // foam ring laps the shore
     const fDepth = (x-CAM.x)*CAM.fx + (y-CAM.y)*CAM.fy;
-    if (fDepth < 720) h = Math.min(h, CAM.gz - 34 + fDepth*0.13); // foreground apron stays below the actor
-    addItem(x, y, () => drawBox(x, y, Math.min(h,0)-90, CELL+3, CELL+3, Math.abs(h)+90, terrainColor(x,y,h)), 1.3);
+    if (fDepth < 720 && nearest < 335) h = Math.min(h, CAM.gz - 34 + fDepth*0.13); // foreground apron stays below the actor
+    addItem(x, y, () => drawBox(x, y, h-90, CELL+3, CELL+3, 90, terrainColor(x,y,h,nearest)), 0.75);
   }
 }
 function groundQuad(x, y, yaw, len, wid, z, fill, stroke){
@@ -311,31 +341,26 @@ function groundQuad(x, y, yaw, len, wid, z, fill, stroke){
   if (stroke){ ctx.strokeStyle=stroke; ctx.lineWidth=2; ctx.stroke(); }
 }
 function buildRoads(){
-  for (const [a,b] of ROADS){ const A=landmark(a), B=landmark(b);
-    const d=Math.hypot(B.x-A.x,B.y-A.y), yaw=Math.atan2(B.y-A.y,B.x-A.x), n=Math.ceil(d/105);
-    for(let i=0;i<n;i++){ const t=(i+0.5)/n, x=A.x+(B.x-A.x)*t, y=A.y+(B.y-A.y)*t;
-      if (Math.hypot(x-CAM.body.x,y-CAM.body.y)>2600) continue;
-      addItem(x,y,()=>{
-        const z=groundH(x,y)+36;
-        const wid=58+18*Math.sin(t*Math.PI*3+a.length)+((i%7===3)?16:0); // narrow salt causeway, wide passing bays
-        groundQuad(x,y,yaw,118,wid+36,z,'rgba(234,255,248,.92)');    // salt-foam verge where causeway meets brine
-        if (i%2===0){ const ex=Math.cos(yaw+Math.PI/2), ey=Math.sin(yaw+Math.PI/2);
-          groundQuad(x+ex*(wid/2+12),y+ey*(wid/2+12),yaw,64,13,z+2,'rgba(255,252,240,.95)');
-          groundQuad(x-ex*(wid/2+12),y-ey*(wid/2+12),yaw,64,13,z+2,'rgba(255,252,240,.95)'); } // broken edge stones
-        groundQuad(x,y,yaw,116,wid,z+3,'rgba(255,247,223,.99)');     // bone-white salt causeway
-        if (i%2===0) groundQuad(x,y,yaw,58,10,z+6,'rgba(23,75,92,.92)'); // dark brine centre line
-      });
-      if (i%3===1) addItem(x,y,()=>{ // chevron painted on the road, pointing along it
-        const z=groundH(x,y)+48, c=Math.cos(yaw), sn=Math.sin(yaw);
-        const P=(lx,ly)=>proj(x+lx*c-ly*sn,y+lx*sn+ly*c,z);
-        const tip=P(34,0), l=P(-24,-30), r=P(-24,30), m=P(-6,0);
-        if ([tip,l,r,m].some(q=>!q)) return;
-        ctx.beginPath(); ctx.moveTo(l[0],l[1]); ctx.lineTo(tip[0],tip[1]); ctx.lineTo(r[0],r[1]);
-        ctx.lineTo(m[0],m[1]); ctx.closePath();
-        ctx.fillStyle='rgba(255,196,0,.97)'; ctx.fill();
-        ctx.strokeStyle='rgba(24,16,28,.9)'; ctx.lineWidth=3; ctx.stroke();
-      });
+  // No path on the water: the brine is the route. Small red-and-white buoys
+  // bob along each sailing line so the way reads without a road surface.
+  for (const [a,b] of ROADS){ const pts=roadPoints(a,b);
+   for (let seg=0; seg<pts.length-1; seg++){ const A=pts[seg], B=pts[seg+1];
+    const d=Math.hypot(B.x-A.x,B.y-A.y), n=Math.max(2,Math.floor(d/430));
+    for(let i=1;i<n;i++){ const t=i/n, x=A.x+(B.x-A.x)*t, y=A.y+(B.y-A.y)*t;
+      if (Math.hypot(x-CAM.body.x,y-CAM.body.y)>2500) continue;
+      if (Math.hypot(x-CAM.x,y-CAM.y)<760) continue;
+      addItem(x,y,()=>{ const bob=Math.sin(g.t*2.1+i*1.7)*6;
+        const q=proj(x,y,WATER_Z+6);
+        if (q){ const sc=CAM.focal/q[2];
+          ctx.beginPath(); ctx.ellipse(q[0],q[1],64*sc,20*sc,0,0,7);
+          ctx.strokeStyle='rgba(255,255,255,.85)'; ctx.lineWidth=Math.max(2,5*sc); ctx.stroke(); }
+        drawBox(x,y,WATER_Z+bob,44,44,30,'#d90429');
+        drawBox(x,y,WATER_Z+30+bob,32,32,26,'#ffffff');
+        drawBox(x,y,WATER_Z+56+bob,18,18,34,'#d90429');
+        drawBox(x,y,WATER_Z+90+bob,22,22,18,'#ffd400'); // lamp
+      },0.7,0.3);
     }
+   }
   }
 }
 function groundShadow(x,y,rx,ry){
@@ -362,6 +387,9 @@ function voxelHouse(x, y, s, wall, roof, yaw){
   if (Math.hypot(x-CAM.x, y-CAM.y) < 1080) return;
   const gz = groundH(x,y);
   addItem(x, y, () => {
+    // clear sand pad under every house: buildings stand on land, never on water
+    drawBox(x, y, gz-26, 238*s, 208*s, 30, '#e9c47c', yaw);
+    drawBox(x, y, gz-4, 196*s, 168*s, 10, '#f6dc9f', yaw);
     drawBox(x, y, gz, 150*s, 130*s, 96*s, wall, yaw);
     // stepped voxel roof
     drawBox(x, y, gz+96*s, 172*s, 150*s, 26*s, roof, yaw);
@@ -423,8 +451,8 @@ function voxelPerson(x, y, s, cloak, walkPhase, yaw, hat, hero, zBase, pose){
     put(-armSwing, -31*s, gz+52*s+bob, 16*s, 16*s, 46*s, '#2326b8'); // left arm swings
     put(-armSwing+4*s, -31*s, gz+42*s+bob, 15*s, 15*s, 14*s, '#c98a5e'); // hand
     if (pose==='sail'){
-      put(22*s, 34*s, gz+92*s+bob, 42*s, 15*s, 15*s, '#2b2fd6');     // right arm up to the rope
-      put(46*s, 36*s, gz+96*s+bob, 14*s, 14*s, 14*s, '#c98a5e');
+      put(-30*s, 34*s, gz+94*s+bob, 44*s, 15*s, 15*s, '#2b2fd6');    // right arm aft to the sheet
+      put(-56*s, 36*s, gz+98*s+bob, 14*s, 14*s, 14*s, '#c98a5e');
     } else {
       put(armSwing, 31*s, gz+52*s+bob, 16*s, 16*s, 46*s, '#2b2fd6');
       put(armSwing+4*s, 31*s, gz+42*s+bob, 15*s, 15*s, 14*s, '#c98a5e');
@@ -530,6 +558,18 @@ function buildLandmark(l){
           ctx.fillStyle='rgba(120,220,255,.16)'; ctx.fill(); } }
       else { drawBox(x, y, gz+tiers*62+172, 30, 30, 40, '#ffd400'); } // storm bell
       drawBox(x, y+88, gz, 44, 8, 96, '#4a2c1c');                  // door
+      // lookout balcony near the top: slab, corbels and railing to stand behind
+      drawBox(x, y, gz+600, 352, 352, 28, '#8f4a34');
+      drawBox(x, y, gz+628, 318, 318, 10, '#c98a5e');
+      for (const [cx2,cy2] of [[-130,-130],[130,-130],[-130,130],[130,130]])
+        drawBox(x+cx2, y+cy2, gz+548, 34, 34, 54, '#6e3a28');
+      for (let i=-3;i<=3;i++){
+        drawBox(x-168, y+i*48, gz+638, 12, 12, 42, '#5b3423');     // west rail posts
+        drawBox(x+i*48, y-168, gz+638, 12, 12, 42, '#5b3423');
+        drawBox(x+i*48, y+168, gz+638, 12, 12, 42, '#5b3423'); }
+      drawBox(x-168, y, gz+678, 16, 352, 14, '#6e4026');           // west handrail
+      drawBox(x, y-168, gz+678, 352, 16, 14, '#6e4026');
+      drawBox(x, y+168, gz+678, 352, 16, 14, '#6e4026');
     }, 0.9, 0.45);
     voxelHouse(x-215, y+130, 0.75, '#f2dfc2', '#b6543f', 0.35);
     voxelHouse(x+225, y+140, 0.7, '#ecd3ae', '#177e89', -0.35);
@@ -557,10 +597,9 @@ function buildLandmark(l){
   }
 }
 
-// THE WHALE RIBS: a colossal beached whale from when this was a sea. Its ribcage
-// arches over the port-oasis road and the courier sails under the bones — the
+// THE WHALE RIBS: a colossal beached whale on its own sand island. The courier
+// sails the open channel beside the island — never into the ribcage — so the
 // dried sea reads in one frame, before any label or HUD text.
-const WHALE = { x: 1640, y: 2110, yaw: -0.23 };
 function buildWhale(){
   const { x, y, yaw } = WHALE;
   if (Math.hypot(x-CAM.body.x, y-CAM.body.y) > 2800) return;
@@ -606,8 +645,10 @@ function buildWhale(){
       ctx.fillStyle = '#f3e9d2'; ctx.fill();
       ctx.strokeStyle = 'rgba(43,32,44,.92)'; ctx.lineWidth = 5; ctx.stroke();
       const eye = P(515,-4,gz+108);
-      if (eye){ ctx.beginPath(); ctx.ellipse(eye[0],eye[1],8,10,0.3,0,7);
-        ctx.fillStyle = 'rgba(36,26,46,.82)'; ctx.fill(); }
+      if (eye){ ctx.beginPath(); ctx.ellipse(eye[0],eye[1],13,17,0.3,0,7);
+        ctx.fillStyle = 'rgba(36,26,46,.55)'; ctx.fill();
+        ctx.strokeStyle='rgba(43,32,44,.7)'; ctx.lineWidth=3; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(eye[0]-16,eye[1]-20); ctx.lineTo(eye[0]+4,eye[1]-4); ctx.lineTo(eye[0]+20,eye[1]-16); ctx.stroke(); }
       bone([P(462,50,gz+36), P(580,42,gz+24), P(678,18,gz+46)], 8); // jaw bone
       for (let i=0;i<5;i++){ const q = P(545+i*30, 34-i*3, gz+32);
         if (q){ ctx.beginPath(); ctx.moveTo(q[0]-5,q[1]); ctx.lineTo(q[0]+5,q[1]); ctx.lineTo(q[0],q[1]+17);
@@ -637,7 +678,8 @@ function buildWhale(){
   groundShadow(x, y, 430, 130);
 }
 function buildBoat(){
-  const b = g.boat, x = b.x, y = b.y, gz = groundH(x,y);
+  const b = g.boat, x = b.x, y = b.y;
+  const gz = WATER_Z + 16 + Math.sin(g.t*1.7)*3; // waterline datum: hull bottom submerged, freeboard clear
   const sp = Math.hypot(b.vx, b.vy), yaw = b.angle;
   if (sp > 25){
     const c0=Math.cos(yaw), s0=Math.sin(yaw);
@@ -647,39 +689,63 @@ function buildBoat(){
     };
     for (let i=0;i<13;i++){
       const back=-215-i*46, spread=26+i*18;
-      foam(back,-spread,52-i*2,22,i%2?'#ffffff':'#c9f7ef');
-      foam(back, spread,52-i*2,22,i%2?'#eafffb':'#ffffff');
+      foam(back,-spread,66-i*2,28,i%2?'#ffffff':'#c9f7ef');
+      foam(back, spread,66-i*2,28,i%2?'#eafffb':'#ffffff');
       if (i<8) foam(back-16,Math.sin(i*5.1+g.t*7)*20,58-i*4,32-i*2,'#ffffff');
     }
     for (let i=0;i<6;i++) foam(232+i*24,(i%2?1:-1)*(50+i*11),32-i*3,19,'#ffffff');
   }
+  // Foam follows the actual hull outline and yaw at the fixed waterline,
+  // even at rest: the boat is unmistakably afloat, and the water is the road.
+  addItem(x, y, () => {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const outline=[[-228,58],[-180,82],[-110,92],[-20,94],[80,88],[165,72],[232,42],[286,8],
+                   [232,-42],[165,-72],[80,-88],[-20,-94],[-110,-92],[-180,-82],[-228,-58]];
+    for (const [grow,alpha,lw] of [[1.16,.95,7],[1.34,.45,5]]){
+      const pts=outline.map(([lx,ly])=>proj(x+(lx*grow)*c-(ly*grow)*s,
+                                             y+(lx*grow)*s+(ly*grow)*c, WATER_Z+5));
+      if (pts.some(q=>!q)) continue;
+      ctx.beginPath(); pts.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
+      ctx.closePath(); ctx.strokeStyle='rgba(255,255,255,'+alpha+')';
+      ctx.lineWidth=lw; ctx.lineJoin='round'; ctx.stroke(); ctx.lineJoin='miter'; }
+  }, 0.05, 0);
   addItem(x, y, () => {
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const put = (lx, ly, z, w, d, h, col) =>
       drawBox(x + lx*c - ly*s, y + lx*s + ly*c, z, w, d, h, col, yaw);
-    // long low hull with raised prow: reads as a boat from behind-side
-    put(0, 0, gz+14, 410, 140, 44, '#17122b');
-    put(10, 0, gz+54, 380, 126, 32, '#3b2314');
-    put(196, 0, gz+62, 92, 88, 54, '#241a2e');
-    put(248, 0, gz+102, 52, 54, 60, '#17122b');
-    put(272, 0, gz+150, 32, 38, 48, '#ffd400');           // gold prow tip
-    put(-196, 0, gz+58, 74, 112, 56, '#241a2e');          // stern deck
-    put(0, -68, gz+84, 392, 16, 26, '#ffd400');           // gold gunwale rails
-    put(0, 68, gz+84, 392, 16, 26, '#ffd400');
-    put(-20, 0, gz+84, 306, 112, 14, '#ffffff');          // white deck
+    // Tapered hull: cross-sections narrow to a pointed bow and a raised
+    // stern, sheer rising at both ends — a boat silhouette, not a barge.
+    const secs=[[-215,86,86],[-175,118,74],[-120,140,64],[-55,150,58],[15,150,58],
+                [85,140,62],[150,118,72],[205,86,88],[248,48,112],[278,18,142]];
+    for(let i=0;i<secs.length-1;i++){
+      const [lx,w2,top]=secs[i], [lx2,w3,top2]=secs[i+1];
+      const mx=(lx+lx2)/2, len=lx2-lx+14, wid=(w2+w3)/2, tp=(top+top2)/2;
+      put(mx,0,gz-34,len,wid*0.72,tp-8,'#241a2e');           // lower hull below the waterline
+      put(mx,0,gz+tp-42,len,wid,42,'#8a5527');                // broad warm topsides above water
+      put(mx,-wid/2+1,gz-8,len,9,13,'#ffffff'); put(mx,wid/2-1,gz-8,len,9,13,'#ffffff'); // bright waterline stripe
+      put(mx,-wid/2+2,gz+tp-24,len,10,12,'#00a8b5'); put(mx,wid/2-2,gz+tp-24,len,10,12,'#00a8b5');
+      put(mx,0,gz+tp-8,len,wid*0.82,10,'#e8dcc0');          // pale deck inset
+      put(mx,-wid/2+4,gz+tp-2,len,13,15,'#ffd400');         // gold gunwale, follows taper
+      put(mx, wid/2-4,gz+tp-2,len,13,15,'#ffd400');
+    }
+    put(286,0,gz+112,26,20,58,'#ffd400');                   // gold prow stem
+    put(-222,0,gz+48,30,92,42,'#241a2e');                    // stern transom
+    put(-190,0,gz+76,76,98,14,'#5b3423');                    // low stern deck where courier stands
+    put(-238,0,gz+18,14,16,62,'#4a2c1c');                    // rudder behind the transom
     // water barrels amidships
-    for (let i=0;i<3;i++){ put(-70+i*54, -30, gz+96, 38, 38, 48, '#2a7fbf');
-                           put(-70+i*54, -30, gz+144, 25, 25, 10, '#bfe8ff'); }
-    // Mast forward, then a SMOOTH lateen sail: a subdivided cloth triangle with
-    // billow, seams and gradient shading, swung to starboard so the road ahead
-    // and the courier stay open. No stacked blocks.
-    put(92, 74, gz+84, 15, 15, 286, '#5b3423');
-    const billow = Math.sin(g.t*2.2)*10 + Math.min(26, sp*0.05) + (g.wind?g.wind.boost*38:0);
-    const T=[150,-72,gz+132], P=[-30,302,gz+402], C=[-172,182,gz+168]; // tack, peak, clew: yard raked across the boat so cloth faces the camera, swung starboard
+    for (let i=0;i<3;i++){ put(28+i*40, 38, gz+60, 30, 30, 38, '#2a7fbf');
+                           put(28+i*40, 38, gz+98, 20, 20, 9, '#bfe8ff'); }
+    // Mast on the centreline, stepped through the deck, then a SMOOTH lateen
+    // sail in the boat's own plane: tack lashed at the mast foot, peak above
+    // and aft of the masthead, clew sheeted back to the stern deck.
+    put(58, 0, gz+42, 17, 17, 342, '#5b3423');
+    put(58, 0, gz+374, 24, 24, 18, '#ffd400');               // masthead cap
+    const billow = Math.sin(g.t*2.2)*8 + Math.min(22, sp*0.04) + (g.wind?g.wind.boost*30:0);
+    const T=[66,0,gz+104], P=[-104,0,gz+414], C=[-212,0,gz+158]; // tack, peak, clew
     const LP=(lx,ly,z)=>proj(x+lx*c-ly*s, y+lx*s+ly*c, z);
     const cloth=(a,b)=>{ // a = peak weight, b = clew weight, rest = tack
       const w=1-a-b, belly=Math.sin(Math.min(1,a*2.2)*Math.PI)*Math.sin(Math.min(1,b*2.2+0.15)*Math.PI);
-      return LP(T[0]*w+P[0]*a+C[0]*b, T[1]*w+P[1]*a+C[1]*b + belly*(26+billow),
+      return LP(T[0]*w+P[0]*a+C[0]*b, T[1]*w+P[1]*a+C[1]*b + belly*(12+billow),
                 T[2]*w+P[2]*a+C[2]*b - Math.sin(b*Math.PI)*16); };
     const N=18, grid=[];
     for(let i=0;i<=N;i++){ grid.push([]);
@@ -705,41 +771,36 @@ function buildBoat(){
       ctx.lineCap='round'; ctx.beginPath(); ctx.moveTo(p1[0],p1[1]); ctx.lineTo(p2[0],p2[1]); ctx.stroke(); ctx.lineCap='butt'; };
     spar(cloth(0,0),cloth(1,0),6,'#4a2c1c'); spar(cloth(0,0),cloth(0,1),5,'#5b3423');
     spar(cloth(1,0),cloth(0,1),2.5,'rgba(110,10,24,.8)');
+    // Rigging ties the cloth to the boat: forestay masthead->prow, backstay
+    // masthead->stern, halyard masthead->peak, sheet clew->courier's hand.
+    const rope=(p1,p2)=>spar(p1,p2,2.6,'rgba(36,26,46,.92)');
+    rope(LP(58,0,gz+384), LP(282,0,gz+150));
+    rope(LP(58,0,gz+384), LP(-228,0,gz+92));
+    rope(LP(58,0,gz+384), cloth(1,0));
+    rope(cloth(0,1), LP(-168,30,gz+104));
+    rope(cloth(0,0), LP(58,0,gz+58));                        // tack lashing to mast foot
     // teal pennant streaming from the peak
-    const pk=cloth(1,0), pn1=LP(-96,302,gz+408+Math.sin(g.t*7)*6), pn2=LP(-60,302,gz+386);
+    const pk=cloth(1,0), pn1=LP(-178,0,gz+420+Math.sin(g.t*7)*6), pn2=LP(-138,0,gz+398);
     tri(pk,pn1,pn2,'#00a8b5');
   }, 0.06, 0.38);
   if (g.mode === 'sail'){
     const c = Math.cos(yaw), s = Math.sin(yaw);
     // courier stands tall on the stern deck, clear of the sail
-    voxelPerson(x - 168*c + 58*s, y - 168*s - 58*c, 1.44, '#2b2fd6', g.t*2, yaw, true, true, gz+96, 'sail'); // hero on stern deck, hand to rope
+    voxelPerson(x - 128*c + 18*s, y - 128*s - 18*c, 0.80, '#2b2fd6', g.t*2, yaw, true, true, gz+90, 'sail'); // hero on low stern deck, hand to sheet
   }
 }
 function buildPans(){
-  const cols=['rgba(105,210,184,.34)','rgba(233,155,180,.32)','rgba(191,247,239,.34)','rgba(53,196,207,.30)','rgba(255,247,223,.30)'];
+  const cols=['rgba(13,146,180,.16)','rgba(190,90,140,.13)','rgba(20,140,170,.16)','rgba(10,120,160,.16)','rgba(30,160,180,.13)'];
   for (const pn of pans){
     if (Math.hypot(pn.x-CAM.body.x, pn.y-CAM.body.y) > 2400) continue;
     if (roadDist(pn.x,pn.y) < 170) continue; // pans live off-road, inviting detours
     addItem(pn.x, pn.y, () => {
       const gz=groundH(pn.x,pn.y), r=85+pn.r*130;
-      groundQuad(pn.x,pn.y,pn.a,r*2,r*1.25,gz+30,'rgba(255,255,255,.28)');
       groundQuad(pn.x,pn.y,pn.a,r*1.7,r*1.05,gz+34,cols[Math.floor(pn.r*5)%5]);
-      if (Math.hypot(pn.x-CAM.x,pn.y-CAM.y)>920){ drawBox(pn.x+r*0.5,pn.y,gz+34,16,16,32,'#ffffff',pn.a);
+      if (Math.hypot(pn.x-CAM.x,pn.y-CAM.y)>920){ drawBox(pn.x+r*0.5,pn.y,gz+34,16,16,32,'#9fd8d2',pn.a);
       drawBox(pn.x-r*0.45,pn.y+30,gz+34,12,12,24,'#cfeef2',pn.a); }
     });
   }
-  // faded spur tracks branching off each road toward the open salt
-  for (const [a,b] of ROADS){ const A=landmark(a), B=landmark(b);
-    const yaw=Math.atan2(B.y-A.y,B.x-A.x);
-    for (const t of [0.3,0.55,0.8]) for (const side of [-1,1]){
-      const bx=A.x+(B.x-A.x)*t, by=A.y+(B.y-A.y)*t;
-      if (Math.hypot(bx-CAM.body.x,by-CAM.body.y)>2400) continue;
-      const dir=yaw+side*1.15;
-      for(let i=1;i<=4;i++){ const x=bx+Math.cos(dir)*i*105, y=by+Math.sin(dir)*i*105;
-        if (Math.hypot(x-CAM.x,y-CAM.y)<820) continue;
-        addItem(x,y,()=>{ groundQuad(x,y,dir,116,66-i*8,groundH(x,y)+32,'rgba(196,154,102,.72)');
-          if(i===4) groundQuad(x,y,dir,44,30,groundH(x,y)+38,'rgba(20,125,140,.85)'); }); }
-    } }
 }
 function buildSaltTexture(){
   // salt-polygon cracks + sparkle + drifting cloud shadows: detail that lives
@@ -755,7 +816,7 @@ function buildSaltTexture(){
         pts.push(proj(cr.x+Math.cos(a)*r, cr.y+Math.sin(a)*r*0.82, gz+34)); }
       if (pts.some(q=>!q)) return;
       ctx.beginPath(); pts.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
-      ctx.closePath(); ctx.strokeStyle='rgba(255,255,255,.58)'; ctx.lineWidth=2.4; ctx.stroke();
+      ctx.closePath(); ctx.strokeStyle='rgba(255,255,255,.26)'; ctx.lineWidth=2.4; ctx.stroke();
       ctx.strokeStyle='rgba(169,242,232,.5)'; ctx.lineWidth=1.4; ctx.stroke();
       const q=proj(cr.x,cr.y,gz+40);
       if (q){ ctx.fillStyle='rgba(255,255,255,.9)';
@@ -781,12 +842,12 @@ function buildBiomes(){
     addItem(pl.x,pl.y,()=>{ const gz=groundH(pl.x,pl.y), r=80+pl.r*105;
       const q=proj(pl.x,pl.y,gz+34); if(!q) return; const sc=CAM.focal/q[2];
       ctx.beginPath(); ctx.ellipse(q[0],q[1],r*sc,r*0.30*sc,0,0,7);
-      ctx.fillStyle='rgba(255,252,240,.95)'; ctx.fill();
+      ctx.fillStyle='rgba(238,194,122,.85)'; ctx.fill();
       ctx.beginPath(); ctx.ellipse(q[0],q[1],r*0.86*sc,r*0.25*sc,0,0,7);
-      ctx.fillStyle=pl.r>0.5?'rgba(120,190,196,.55)':'rgba(140,205,200,.5)'; ctx.fill();
+      ctx.fillStyle=pl.r>0.5?'rgba(8,120,155,.65)':'rgba(10,140,165,.6)'; ctx.fill();
       ctx.beginPath(); ctx.ellipse(q[0]-r*0.25*sc,q[1]-4*sc,r*0.34*sc,r*0.09*sc,0,0,7);
-      ctx.fillStyle='rgba(190,245,240,.85)'; ctx.fill();
-      drawBox(pl.x+r*0.7,pl.y,gz+30,18,18,64,'#ffffff',pl.a);
+      ctx.fillStyle='rgba(90,200,215,.7)'; ctx.fill();
+      drawBox(pl.x+r*0.7,pl.y,gz+30,18,18,64,'#9fd8d2',pl.a);
       drawBox(pl.x-r*0.65,pl.y+24,gz+30,13,13,44,'#cfeef2',pl.a); });
   }
   for (const ru of ruins){ // drowned-city ruins: broken pillars and fallen lintels
@@ -827,9 +888,9 @@ function buildDecor(){
     if (Math.hypot(c.x-CAM.x, c.y-CAM.y) < 1060) continue;
     addItem(c.x, c.y, () => {
       const gz = groundH(c.x,c.y), s = 5+c.r*7;
-      drawBox(c.x, c.y, gz, s, s, s*1.5, '#e8eef0', c.a);
+      drawBox(c.x, c.y, gz, s, s, s*1.5, '#7fb8c4', c.a);
       drawBox(c.x, c.y, gz+s*1.5, s*0.62, s*0.62, s*1.1, '#cfeef2', c.a);
-      drawBox(c.x, c.y, gz+s*2.6, s*0.34, s*0.34, s*0.8, '#ffffff', c.a);
+      drawBox(c.x, c.y, gz+s*2.6, s*0.34, s*0.34, s*0.8, '#cfeef2', c.a);
     });
   }
   for (const t of tufts){
@@ -847,7 +908,7 @@ function buildDecor(){
     if (Math.hypot(rk.x-CAM.body.x, rk.y-CAM.body.y) > 1900) continue;
     if (Math.hypot(rk.x-CAM.x, rk.y-CAM.y) < 820) continue;
     addItem(rk.x, rk.y, () => { const gz=groundH(rk.x,rk.y), s=16+rk.r*30;
-      drawBox(rk.x,rk.y,gz,s*1.5,s,s*0.8,rk.r>0.5?'#eafbf4':'#9fd8d2',rk.a); });
+      drawBox(rk.x,rk.y,gz,s*1.5,s,s*0.8,rk.r>0.5?'#8fb8b2':'#6fa8a2',rk.a); });
   }
   for (const r of g.rosesAt){
     if (r.taken || Math.hypot(r.x-CAM.x, r.y-CAM.y) < 1180) continue;
@@ -861,7 +922,8 @@ function buildDecor(){
   }
 }
 function buildRoadPosts(){
-  for (const [a,b] of ROADS){ const A=landmark(a), B=landmark(b);
+  for (const [a,b] of ROADS){ const pts=roadPoints(a,b);
+   for (let seg=0; seg<pts.length-1; seg++){ const A=pts[seg], B=pts[seg+1];
     const d=Math.hypot(B.x-A.x,B.y-A.y), yaw=Math.atan2(B.y-A.y,B.x-A.x), n=Math.floor(d/330);
     for(let i=1;i<n;i++){ const x=A.x+(B.x-A.x)*i/n, y=A.y+(B.y-A.y)*i/n;
       if (Math.hypot(x-CAM.body.x,y-CAM.body.y)>2300) continue;
@@ -876,6 +938,7 @@ function buildRoadPosts(){
         drawBox(px-Math.cos(yaw)*34,py-Math.sin(yaw)*34,gz+40,74,10,26,'#f2dfc2',yaw);
         drawBox(px-Math.cos(yaw)*78,py-Math.sin(yaw)*78,gz+40,26,26,26,'#c73e2e',yaw+Math.PI/4);
       }); } }
+   }
 }
 function drawRoute3D(){
   const p = objectivePoint(g); if (!p) return;
@@ -910,19 +973,23 @@ function drawRouteOverlay(){
     ctx.strokeStyle=gr; ctx.lineWidth=Math.max(4,Math.min(10,7000/b0[2]));
     ctx.beginPath(); ctx.moveTo(b0[0],b0[1]); ctx.lineTo(b1[0],b1[1]); ctx.stroke(); }
   const body = CAM.body;
-  const d = Math.hypot(p.x-body.x, p.y-body.y), steps = Math.min(22, Math.max(6, Math.floor(d/130)));
+  // Chevrons follow the water: if the straight line would cross the whale
+  // island, the route bends through the south channel waypoint instead.
+  let crosses=false;
+  for (let i=1;i<24;i++){ const t=i/24;
+    if (whaleNorm(body.x+(p.x-body.x)*t, body.y+(p.y-body.y)*t) < 1.18){ crosses=true; break; } }
+  const legs = crosses ? [body, WHALE_CHANNEL, p] : [body, p];
   const pts = [];
-  for (let i=1;i<steps;i++){
-    const t = i/steps, x = body.x+(p.x-body.x)*t, y = body.y+(p.y-body.y)*t;
-    const q = proj(x, y, groundH(x,y)+54);
-    if (q && q[0]>30 && q[0]<W-30 && q[1]>60 && q[1]<H-40) pts.push(q);
+  for (let seg=0; seg<legs.length-1; seg++){
+    const A=legs[seg], B=legs[seg+1];
+    const d = Math.hypot(B.x-A.x, B.y-A.y), steps = Math.min(22, Math.max(6, Math.floor(d/130)));
+    for (let i=(seg?0:1);i<steps;i++){
+      const t = i/steps, x = A.x+(B.x-A.x)*t, y = A.y+(B.y-A.y)*t;
+      const q = proj(x, y, WATER_Z+54); // chevrons float on the brine surface
+      if (q && q[0]>30 && q[0]<W-30 && q[1]>60 && q[1]<H-40) pts.push(q);
+    }
   }
-  if (pts.length > 1){
-    ctx.strokeStyle='rgba(255,255,255,.75)'; ctx.lineWidth=11; ctx.setLineDash([20,15]);
-    ctx.beginPath(); pts.forEach((q,i)=> i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])); ctx.stroke();
-    ctx.strokeStyle='rgba(255,209,102,.98)'; ctx.lineWidth=6; ctx.setLineDash([20,15]);
-    ctx.beginPath(); pts.forEach((q,i)=> i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])); ctx.stroke(); ctx.setLineDash([]);
-  }
+  // no drawn line on the water: sparse gold chevrons float on the brine only
   pts.forEach((q,i)=>{
     if (i%2 || i===pts.length-1) return;
     const n=pts[i+1], ang=Math.atan2(n[1]-q[1],n[0]-q[0]);
@@ -936,7 +1003,10 @@ function drawRouteOverlay(){
   });
 }
 function buildStormWall(wallX, alpha){
-  // a rolling wall of white salt dust: tall, opaque, shadow-footed, never glass
+  // A rolling wall of white salt dust, built in translucent layers: the boat,
+  // lighthouse and brine stay visible through it instead of half the frame
+  // turning into opaque grey cubes. Lower and narrower than the old wall,
+  // with gaps between columns so the sea shows through in slots.
   for (let i=0;i<30;i++){
     const y = CAM.body.y - 1700 + i*118;
     const x = wallX + Math.sin(i*3.1+g.t*2)*30 + (i%3)*18;
@@ -944,17 +1014,17 @@ function buildStormWall(wallX, alpha){
       const cols=['#ffffff','#eef2f4','#d9e2e8','#fbf6e8'];
       for (let j=0;j<5;j++){
         const wob=Math.sin(i*5.3+j*2.1+g.t*3)*22;
-        drawBox(x+wob, y+(j%2)*30-15, j*72, 250-j*26, 190, 76, cols[(i+j)%4], 0, Math.min(1,alpha*(1.02-j*0.05)));
+        drawBox(x+wob, y+(j%2)*30-15, j*50, 168-j*18, 112, 54, cols[(i+j)%4], 0, alpha*(0.30-j*0.026));
       }
-      drawBox(x+135, y, 8, 130, 170, 58, '#7d7462', 0, alpha*0.95); // grey dust foot rolling ahead: the shadow that makes white read
-      drawBox(x+30, y, 330, 170, 180, 62, '#ffffff', 0, Math.min(1,alpha*0.92));   // blown crest
-      const cq = proj(x+60, y, 430); // rolling dust cloud crowning the wall
+      drawBox(x+92, y, 8, 92, 112, 40, '#7d7462', 0, alpha*0.30); // grey dust foot rolling ahead: the shadow that makes white read
+      drawBox(x+20, y, 224, 118, 116, 44, '#ffffff', 0, alpha*0.28);   // blown crest
+      const cq = proj(x+40, y, 300); // rolling dust cloud crowning the wall
       if (cq){ const sc = CAM.focal/cq[2];
-        for (const [ox,oy,r] of [[-70,10,95],[0,-26,125],[80,8,90]]){
+        for (const [ox,oy,r] of [[-58,8,78],[0,-20,102],[66,6,74]]){
           ctx.beginPath(); ctx.ellipse(cq[0]+ox*sc, cq[1]+oy*sc, r*sc, r*0.52*sc, 0, 0, 7);
-          ctx.fillStyle = 'rgba(248,250,252,.78)'; ctx.fill(); }
-        ctx.beginPath(); ctx.ellipse(cq[0], cq[1]+34*sc, 150*sc, 34*sc, 0, 0, 7);
-        ctx.fillStyle = 'rgba(140,152,168,.22)'; ctx.fill(); }
+          ctx.fillStyle = 'rgba(248,250,252,.22)'; ctx.fill(); }
+        ctx.beginPath(); ctx.ellipse(cq[0], cq[1]+28*sc, 122*sc, 28*sc, 0, 0, 7);
+        ctx.fillStyle = 'rgba(140,152,168,.14)'; ctx.fill(); }
     }, 0.25, 0);
   }
 }
@@ -977,12 +1047,12 @@ function drawLabels(){
   const order=[...LANDMARKS].sort((a,b)=>(b===obj)-(a===obj));
   for (const l of order){
     const d = Math.hypot(l.x-CAM.body.x, l.y-CAM.body.y);
-    if (d > 700 && l!==obj) continue;
+    if (d > 500 && l!==obj) continue;
     const q = proj(l.x, l.y, groundH(l.x,l.y) + (l.kind==='tower'||l.kind==='light' ? 660 : l.kind==='water' ? 470 : 350));
     if (!q || q[0] < 90 || q[0] > W-90 || q[1] < 70 || q[1] > H-60) continue;
     ctx.font = '700 20px Georgia,serif';
     const tw = ctx.measureText(l===obj ? '▸ '+l.name+' · '+Math.round(d/10)+' m' : l.name).width;
-    let ly=q[1];
+    let ly=l===obj?Math.max(q[1],198):q[1]; // objective pill never collides with compass/trim meter
     for (const pl of placed) if (Math.abs(pl.x-q[0])<(pl.w+tw)/2+16 && Math.abs(pl.y-ly)<38) ly=pl.y-40;
     placed.push({x:q[0],y:ly,w:tw});
     ctx.fillStyle = l===obj ? 'rgba(176,50,36,.94)' : 'rgba(250,238,206,.92)';
@@ -1069,10 +1139,10 @@ function drawMinimap(body,p){
   // M full map, not this. An objective beyond range becomes a gold marker
   // pinned to the edge in its direction.
   const ink='#4a2c1c', red='#b03224';
-  panel(1062,12,204,180); // solid, unlike the translucent panels
-  text('MINIMAP · NEARBY',1078,34,12,red);
-  text('N ↑',1252,34,13,red,'right');
-  const mx=1074,my=42,mw=180,mh=118;
+  panel(1100,12,166,148); // solid, unlike the translucent panels
+  text('MINIMAP · NEARBY',1112,32,10.5,red);
+  text('N ↑',1252,32,11.5,red,'right');
+  const mx=1110,my=38,mw=146,mh=96;
   const VIEW_W=1550, s=mw/VIEW_W; // world units across the minimap
   const cx=mx+mw/2, cy=my+mh/2;
   const X=v=>cx+(v-body.x)*s, Y=v=>cy+(v-body.y)*s;
@@ -1115,17 +1185,16 @@ function drawMinimap(body,p){
     const x=X(l.x),y=Y(l.y);
     ctx.beginPath(); ctx.ellipse(x,y,335*s,228*s,0,0,7);
     ctx.strokeStyle='rgba(255,255,255,.85)'; ctx.lineWidth=3.5; ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(x,y,305*s,202*s,0,0,7); ctx.fillStyle='#fffaf0'; ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x,y,305*s,202*s,0,0,7); ctx.fillStyle='#f2d492'; ctx.fill();
     ctx.beginPath(); ctx.ellipse(x,y,195*s,126*s,0,0,7);
     ctx.fillStyle=l.kind==='water'?'rgba(0,194,216,.85)':l.kind==='dunes'?'rgba(245,197,107,.9)':'rgba(238,214,170,.95)';
     ctx.fill(); }
-  // causeways crossing the local view: white salt road, teal centre line
-  for (const pass of [[13,'rgba(255,250,240,.96)'],[4.5,'rgba(20,125,140,.9)']]){
-    ctx.strokeStyle=pass[1]; ctx.lineWidth=pass[0]; ctx.lineCap='round'; ctx.beginPath();
-    for (const [ra,rb] of ROADS){ const A=landmark(ra),B=landmark(rb);
-      ctx.moveTo(X(A.x),Y(A.y)); ctx.lineTo(X(B.x),Y(B.y)); }
-    ctx.stroke(); }
-  ctx.lineCap='butt';
+  // buoy lines on open water: dotted, never a road surface
+  ctx.strokeStyle='rgba(255,255,255,.55)'; ctx.lineWidth=2.4; ctx.setLineDash([2,7]);
+  ctx.lineCap='round'; ctx.beginPath();
+  for (const [ra,rb] of ROADS){ const pts=roadPoints(ra,rb);
+    pts.forEach((pt,i)=> i?ctx.lineTo(X(pt.x),Y(pt.y)):ctx.moveTo(X(pt.x),Y(pt.y))); }
+  ctx.stroke(); ctx.setLineDash([]); ctx.lineCap='butt';
   // whale ribs rising from the water, when they are nearby
   if (near(WHALE.x,WHALE.y,320)){ ctx.strokeStyle='rgba(255,250,240,.95)'; ctx.lineWidth=2.6;
     for (let i=-3;i<=3;i++){ ctx.beginPath();
@@ -1195,8 +1264,8 @@ function drawMinimap(body,p){
   ctx.restore();
   ctx.restore();
   ctx.strokeStyle='rgba(110,64,38,.85)'; ctx.lineWidth=2; rr(mx,my,mw,mh,10); ctx.stroke();
-  text('◆ objective',1078,180,11.5,'#b45309');
-  text('M — full map',1252,180,11.5,ink,'right',400);
+  text('◆ objective',1112,152,10.5,'#b45309');
+  text('M — full map',1252,152,10.5,ink,'right',400);
 }
 function drawHUD(){
   const q=objective(g), p=objectivePoint(g), body=g.mode==='sail'?g.boat:g.player;
@@ -1206,20 +1275,20 @@ function drawHUD(){
   // bottom-right. Every job its own panel with a real gap between panels,
   // so one glance tells a player where each kind of information lives.
   // --- quest panel (what + how far) ---
-  panel(14,12,360,86,0.90);
+  panel(14,12,308,74,0.88);
   ctx.fillStyle=red; ctx.beginPath(); ctx.moveTo(30,24); ctx.lineTo(52,30); ctx.lineTo(30,38); ctx.closePath(); ctx.fill();
   ctx.fillStyle='#6e4026'; ctx.fillRect(28,22,3,26);
-  text('SALTROAD · QUEST',60,36,13,red);
-  text(Math.min(g.quest+1,QUESTS.length)+' / '+QUESTS.length,356,36,12.5,teal,'right');
+  text('SALTWAKE · QUEST',58,33,12,red);
+  text(Math.min(g.quest+1,QUESTS.length)+' / '+QUESTS.length,306,33,11.5,teal,'right');
   ctx.strokeStyle='rgba(110,64,38,.45)'; ctx.lineWidth=1.6;
-  ctx.beginPath(); ctx.moveTo(28,44); ctx.lineTo(356,44); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(26,41); ctx.lineTo(306,41); ctx.stroke();
   if (q && p){ const d=Math.round(dist(body,p)/10);
     const arrow=relativeArrow(bearingTo(body,p), camYaw);
-    text(arrow+' '+q.text,30,64,16.5,ink);
-    text(d+' m '+compassPoint(bearingTo(body,p)),30,84,13,teal);
-    text('jars '+g.jars+' / 2',150,84,13,teal);
-    text('follow the causeway',228,84,12.5,ink,'left',400);
-  } else text('▸ Route complete — every town has water',30,66,16,ink);
+    text(arrow+' '+q.text,28,60,15,ink);
+    text(d+' m '+compassPoint(bearingTo(body,p)),28,78,12,teal);
+    text('jars '+g.jars+' / 2',132,78,12,teal);
+    text('buoy to buoy',306,78,11.5,ink,'right',400);
+  } else text('▸ Route complete — every town has water',28,62,14.5,ink);
   // --- compass: FULLY transparent, no panel or background at all ---
   // Cardinals, ticks, objective diamond and the wind marker float over the
   // sky; dark outlines keep every mark readable against sky or brine.
@@ -1263,31 +1332,31 @@ function drawHUD(){
   }
   drawMinimap(body,p);
   // --- status panel bottom-left (dialog box takes the bottom when open) ---
-  if (!g.dialog){ panel(14,728,272,60,0.78);
-  iconJar(40,758,0.95, g.parched?'#c73e2e':'#2a7fbf');
-  text(g.parched?'PARCHED':'Thirst',62,752,14,g.parched?red:ink);
-  ctx.fillStyle='rgba(110,64,38,.28)'; rr(118,741,150,11,5); ctx.fill();
-  ctx.fillStyle=g.thirst>30?'#17a2a8':'#e2574c'; rr(118,741,150*g.thirst/100,11,5); ctx.fill();
-  ctx.strokeStyle='rgba(110,64,38,.7)'; ctx.lineWidth=1.3; rr(118,741,150,11,5); ctx.stroke();
-  text('◉ '+g.shells+' shells',62,778,14.5,ink);
-  text('✿ '+g.roses+' / 12 roses',170,778,14.5,ink);
+  if (!g.dialog){ panel(14,740,228,50,0.76);
+  iconJar(36,765,0.8, g.parched?'#c73e2e':'#2a7fbf');
+  text(g.parched?'PARCHED':'Thirst',56,761,13,g.parched?red:ink);
+  ctx.fillStyle='rgba(110,64,38,.28)'; rr(108,751,118,10,5); ctx.fill();
+  ctx.fillStyle=g.thirst>30?'#17a2a8':'#e2574c'; rr(108,751,118*g.thirst/100,10,5); ctx.fill();
+  ctx.strokeStyle='rgba(110,64,38,.7)'; ctx.lineWidth=1.3; rr(108,751,118,10,5); ctx.stroke();
+  text('◉ '+g.shells+' shells',56,783,13.5,ink);
+  text('✿ '+g.roses+' / 12 roses',150,783,13.5,ink);
   // --- controls pill bottom-centre ---
-  panel(425,738,430,50,0.78);
-  iconBoat(458,760,0.75);
+  panel(450,746,380,42,0.76);
+  iconBoat(478,764,0.65);
   text('W A S D '+(g.mode==='sail'?'sail':'walk')+'  ·  SHIFT '+(g.mode==='sail'?'trim wind':'run')+'  ·  E '+(g.mode==='sail'?'leave boat':'board / talk'),
-       656,760,14.5,ink,'center');
-  text('drag look  ·  M map',656,778,12.5,teal,'center',400);
+       650,764,13.5,ink,'center');
+  text('drag look  ·  M map',650,781,11.5,teal,'center',400);
   // --- storm panel bottom-right ---
-  panel(994,728,272,60,0.78);
+  panel(1038,740,228,50,0.76);
   const st=g.storm;
-  iconStorm(1026,758,0.95, st.phase==='calm');
-  text(st.phase==='calm'?'calm salt wind':st.phase==='warning'?'storm bell ringing':'SALT STORM',1052,752,15.5,
+  iconStorm(1064,765,0.8, st.phase==='calm');
+  text(st.phase==='calm'?'calm salt wind':st.phase==='warning'?'storm bell ringing':'SALT STORM',1086,761,14,
        st.phase==='calm'?teal:red);
   text(st.phase==='calm'?'next storm in '+Math.ceil(st.timer)+'s':Math.ceil(st.timer)+'s — shelter at a landmark',
-       1052,778,12.5,ink,'left',400); }
+       1086,783,11.5,ink,'left',400); }
   if (g.toast && g.t<g.toast.until){
     ctx.font='700 17px Georgia,serif'; const tw=ctx.measureText(g.toast.text).width;
-    const ty=g.dialog?556:684;
+    const ty=g.dialog?590:684;
     panel(W/2-tw/2-20,ty,tw+40,36,0.9);
     text(g.toast.text,W/2,ty+24,17,ink,'center'); }
   if (g.dialog) drawDialog();
@@ -1297,7 +1366,7 @@ function drawHUD(){
 // and a continue prompt in one wide box along the bottom of the frame.
 function drawDialog(){
   const d=g.dialog, col=d.color||'#b6543f';
-  const x=150,y=606,w=980,h=158;
+  const x=190,y=642,w=900,h=128;
   ctx.fillStyle='rgba(23,18,43,.42)'; rr(x+5,y+7,w,h,18); ctx.fill();
   const gr=ctx.createLinearGradient(x,y,x,y+h);
   gr.addColorStop(0,'rgba(43,32,54,.93)'); gr.addColorStop(1,'rgba(29,20,32,.95)');
@@ -1306,7 +1375,7 @@ function drawDialog(){
   ctx.strokeStyle='rgba(46,230,214,.55)'; ctx.lineWidth=1.4; ctx.setLineDash([7,5]);
   rr(x+8,y+8,w-16,h-16,13); ctx.stroke(); ctx.setLineDash([]);
   // portrait: framed bust in the speaker's own colours
-  const px=x+26,py=y+22,pw=118,ph=114;
+  const px=x+22,py=y+18,pw=92,ph=92;
   ctx.fillStyle='#f7e8ca'; rr(px,py,pw,ph,12); ctx.fill();
   ctx.save(); rr(px,py,pw,ph,12); ctx.clip();
   const sky=ctx.createLinearGradient(px,py,px,py+ph);
@@ -1314,24 +1383,24 @@ function drawDialog(){
   ctx.fillStyle=sky; ctx.fillRect(px,py,pw,ph);
   ctx.fillStyle=col; ctx.beginPath(); // cloak shoulders
   ctx.moveTo(px+14,py+ph); ctx.quadraticCurveTo(px+pw/2,py+58,px+pw-14,py+ph); ctx.closePath(); ctx.fill();
-  ctx.fillStyle='#f2c79b'; ctx.beginPath(); ctx.arc(px+pw/2,py+52,27,0,7); ctx.fill(); // face
+  ctx.fillStyle='#f2c79b'; ctx.beginPath(); ctx.arc(px+pw/2,py+44,22,0,7); ctx.fill(); // face
   ctx.fillStyle='#4a2c1c'; // wide hat
-  ctx.beginPath(); ctx.ellipse(px+pw/2,py+34,44,10,0,0,7); ctx.fill();
-  rr(px+pw/2-24,py+8,48,28,9); ctx.fill();
-  ctx.fillStyle=col; ctx.fillRect(px+pw/2-24,py+28,48,7); // hat band
+  ctx.beginPath(); ctx.ellipse(px+pw/2,py+29,36,8,0,0,7); ctx.fill();
+  rr(px+pw/2-20,py+6,40,24,8); ctx.fill();
+  ctx.fillStyle=col; ctx.fillRect(px+pw/2-20,py+24,40,6); // hat band
   ctx.fillStyle='#2b1b2a';
-  ctx.beginPath(); ctx.arc(px+pw/2-10,py+52,3.2,0,7); ctx.arc(px+pw/2+10,py+52,3.2,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(px+pw/2-8,py+44,2.8,0,7); ctx.arc(px+pw/2+8,py+44,2.8,0,7); ctx.fill();
   ctx.strokeStyle='#8a4b2a'; ctx.lineWidth=2.4; ctx.beginPath(); // smile
-  ctx.arc(px+pw/2,py+60,9,Math.PI*0.15,Math.PI*0.85); ctx.stroke();
+  ctx.arc(px+pw/2,py+51,8,Math.PI*0.15,Math.PI*0.85); ctx.stroke();
   ctx.restore();
   ctx.strokeStyle='#6e4026'; ctx.lineWidth=3; rr(px,py,pw,ph,12); ctx.stroke();
   // name plate + role
   ctx.font='700 22px Georgia,serif'; const nw=ctx.measureText(d.name).width;
-  ctx.fillStyle='#b03224'; rr(px+pw+22,y+20,nw+34,38,10); ctx.fill();
-  ctx.strokeStyle='#ffd166'; ctx.lineWidth=2; rr(px+pw+22,y+20,nw+34,38,10); ctx.stroke();
-  text(d.name,px+pw+39,y+47,22,'#fff3d6');
-  if (d.role) text(d.role,px+pw+70+nw,y+47,15,'#2ee6d6','left',400);
-  wrapText('“'+d.line+'”',px+pw+26,y+96,w-pw-90,21,'#fff8e7',29);
+  ctx.fillStyle='#b03224'; rr(px+pw+22,y+16,nw+34,36,10); ctx.fill();
+  ctx.strokeStyle='#ffd166'; ctx.lineWidth=2; rr(px+pw+22,y+16,nw+34,36,10); ctx.stroke();
+  text(d.name,px+pw+39,y+43,21,'#fff3d6');
+  if (d.role) text(d.role,px+pw+70+nw,y+43,15,'#2ee6d6','left',400);
+  wrapText('“'+d.line+'”',px+pw+26,y+84,w-pw-90,19,'#fff8e7',25);
   const pulse=0.65+0.35*Math.sin(g.t*5);
   ctx.globalAlpha=pulse;
   text('▼  E / click — continue',x+w-30,y+h-20,15,'#ffd166','right');
@@ -1350,47 +1419,89 @@ function drawMap(){
   for (let i=0;i<22;i++){ const x=mx+((i*197)%mw), y=my+((i*131)%mh);
     ctx.strokeStyle='rgba(191,247,239,.16)'; ctx.lineWidth=2;
     ctx.beginPath(); ctx.ellipse(x,y,54+(i%5)*22,24+(i%4)*12,i*0.7,0,7); ctx.stroke(); }
+  // storm shading sweeping in from the west edge of the chart
+  const sg=ctx.createLinearGradient(mx,0,mx+mw*0.34,0);
+  sg.addColorStop(0,'rgba(226,232,240,.5)'); sg.addColorStop(1,'rgba(226,232,240,0)');
+  ctx.fillStyle=sg; ctx.fillRect(mx,my,mw*0.34,mh);
+  text('SALT STORM →',mx+92,my+mh-22,15,'rgba(255,255,255,.85)','center');
+  // each island its own biome shape/colour, not eight identical ovals
+  const biome={port:['#fff3d6','#ea580c',7],oasis:['#eafffb','#00a8b5',9],spire:['#f4fbfb','#008b8b',6],
+    chapel:['#f1eaff','#7c3aed',8],dunes:['#fff0c2','#f59e0b',7],well:['#e6f4ff','#0066cc',9],
+    gate:['#ffe4d6','#c1121f',6],light:['#fff7f7','#d90429',7]};
   for (const l of LANDMARKS){
-    ctx.beginPath(); ctx.ellipse(mx+l.x/WORLD.w*mw,my+l.y/WORLD.h*mh,76,46,0,0,7);
-    ctx.fillStyle='rgba(255,250,240,.96)'; ctx.fill();
-    ctx.beginPath(); ctx.ellipse(mx+l.x/WORLD.w*mw,my+l.y/WORLD.h*mh,88,54,0,0,7);
-    ctx.strokeStyle='rgba(255,255,255,.75)'; ctx.lineWidth=4; ctx.stroke();
-    if(l.kind==='water'){ ctx.beginPath(); ctx.ellipse(mx+l.x/WORLD.w*mw,my+l.y/WORLD.h*mh,42,25,0,0,7);
-      ctx.fillStyle='rgba(0,194,216,.9)'; ctx.fill(); } }
+    const cx=mx+l.x/WORLD.w*mw, cy=my+l.y/WORLD.h*mh;
+    const [fill,rim,pts]=biome[l.id]||['#fffaf0','#ffffff',8];
+    const blob=(scale)=>{ ctx.beginPath();
+      for(let i=0;i<=pts;i++){ const a=i/pts*Math.PI*2;
+        const wob=1+0.16*Math.sin(a*3+l.x*0.01)+0.10*Math.cos(a*2+l.y*0.01);
+        const px=cx+Math.cos(a)*82*scale*wob, py=cy+Math.sin(a)*50*scale*wob;
+        i?ctx.lineTo(px,py):ctx.moveTo(px,py); } ctx.closePath(); };
+    blob(1.14); ctx.strokeStyle='rgba(255,255,255,.8)'; ctx.lineWidth=5; ctx.stroke();
+    blob(1); ctx.fillStyle=fill; ctx.fill();
+    ctx.strokeStyle=rim; ctx.lineWidth=3; ctx.stroke();
+    if(l.kind==='water'){ ctx.beginPath(); ctx.ellipse(cx,cy,42,25,0,0,7);
+      ctx.fillStyle='rgba(0,194,216,.9)'; ctx.fill(); }
+    if(l.id==='dunes') for(let i=-1;i<=1;i++){ ctx.beginPath();
+      ctx.moveTo(cx+i*34-18,cy+16); ctx.lineTo(cx+i*34,cy-20); ctx.lineTo(cx+i*34+18,cy+16);
+      ctx.strokeStyle='rgba(217,119,6,.75)'; ctx.lineWidth=3; ctx.stroke(); }
+    if(l.id==='gate'){ ctx.strokeStyle='rgba(193,18,31,.8)'; ctx.lineWidth=5;
+      ctx.beginPath(); ctx.arc(cx,cy+18,34,Math.PI,0); ctx.stroke(); } }
+  // whale ribs icon on the chart, between port and oasis
+  { const wx=mx+WHALE.x/WORLD.w*mw, wy=my+WHALE.y/WORLD.h*mh;
+    ctx.strokeStyle='rgba(255,247,223,.95)'; ctx.lineWidth=4; ctx.lineCap='round';
+    for(let i=0;i<5;i++){ ctx.beginPath();
+      ctx.arc(wx-44+i*22,wy+16,30-Math.abs(i-2)*5,Math.PI*1.08,Math.PI*1.92); ctx.stroke(); }
+    ctx.lineCap='butt'; }
   ctx.restore();
   ctx.strokeStyle='rgba(255,252,240,.45)'; ctx.lineWidth=2;
   for (const c of cracks.slice(0,16)){ const x=mx+c.x/WORLD.w*mw, y=my+c.y/WORLD.h*mh;
     ctx.beginPath(); ctx.ellipse(x,y,22+c.r*26,10+c.r*12,c.a,0,7); ctx.stroke(); }
   const route=['port','oasis','spire','oasis','chapel','well','light','dunes','oasis','gate','port'];
   ctx.strokeStyle='rgba(255,247,223,.96)'; ctx.lineWidth=12; ctx.beginPath();
-  for (const [a,b] of ROADS){ const A=landmark(a), B=landmark(b);
-    ctx.moveTo(mx+A.x/WORLD.w*mw,my+A.y/WORLD.h*mh);
-    ctx.lineTo(mx+B.x/WORLD.w*mw,my+B.y/WORLD.h*mh); } ctx.stroke();
+  for (const [a,b] of ROADS){ const pts=roadPoints(a,b);
+    pts.forEach((pt,i)=>{ const px=mx+pt.x/WORLD.w*mw, py=my+pt.y/WORLD.h*mh;
+      i?ctx.lineTo(px,py):ctx.moveTo(px,py); }); } ctx.stroke();
   ctx.strokeStyle='#147d8c'; ctx.lineWidth=6; ctx.setLineDash([16,12]); ctx.beginPath();
   route.forEach((id,i)=>{ const l=landmark(id), x=mx+l.x/WORLD.w*mw, y=my+l.y/WORLD.h*mh;
     i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.stroke(); ctx.setLineDash([]);
-  text('∩ Whale Ribs',mx+WHALE.x/WORLD.w*mw-62,my+WHALE.y/WORLD.h*mh-16,17,'#ffffff','center');
+  text('Whale Ribs',mx+WHALE.x/WORLD.w*mw,my+WHALE.y/WORLD.h*mh+48,16,'#ffffff','center');
   const objL=objectivePoint(g);
+  // Labels sit clear above their white island (never half-swallowed by it)
+  // on a readable parchment pill; the objective pill is red. Offsets keep
+  // long names inside the chart and off neighbouring islands.
+  const labelOff={port:[0,-66],oasis:[0,-66],spire:[-24,-66],chapel:[0,-66],
+    dunes:[0,-66],well:[0,-66],gate:[0,-66],light:[-30,68]};
   for (const l of LANDMARKS){ const x=mx+l.x/WORLD.w*mw, y=my+l.y/WORLD.h*mh;
     if (l===objL){ ctx.beginPath(); ctx.arc(x,y,27+Math.sin(g.t*3.4)*3,0,7);
       ctx.strokeStyle='#c73e2e'; ctx.lineWidth=5; ctx.stroke(); }
     ellipse(x,y,22,22,l.color); ellipse(x,y,18,18,'rgba(43,27,42,.95)');
     const icon=l.kind==='water'?'≈':l.kind==='town'?'⌂':l.kind==='dunes'?'▲':l.kind==='gate'?'∩':'♜';
     text(icon,x,y+7,19,l.kind==='water'?'#2ee6d6':'#ffd166','center');
-    text(l.name,x,y-34,19,'#174b5c','center'); }
+    const [ox,oy]=labelOff[l.id]||[0,-66], lx=x+ox, ly=y+oy;
+    ctx.font='700 19px Georgia,serif';
+    const tw=ctx.measureText(l.name).width;
+    ctx.fillStyle=l===objL?'rgba(176,50,36,.96)':'rgba(250,238,206,.95)';
+    rr(lx-tw/2-10,ly-16,tw+20,28,14); ctx.fill();
+    ctx.strokeStyle=l===objL?'rgba(255,209,102,.9)':'rgba(110,64,38,.55)';
+    ctx.lineWidth=1.6; ctx.stroke();
+    text(l.name,lx,ly+6,19,l===objL?'#fff3d6':'#174b5c','center'); }
   const body=g.mode==='sail'?g.boat:g.player;
-  ellipse(mx+body.x/WORLD.w*mw,my+body.y/WORLD.h*mh,13,13,'#c73e2e');
-  text('YOU',mx+body.x/WORLD.w*mw,my+body.y/WORLD.h*mh+34,16,'#c73e2e','center');
+  { const bx=mx+body.x/WORLD.w*mw, by=my+body.y/WORLD.h*mh;
+    ctx.beginPath(); ctx.moveTo(bx,by-24); ctx.lineTo(bx+15,by+8); ctx.lineTo(bx-13,by+8); ctx.closePath();
+    ctx.fillStyle='#d90429'; ctx.fill(); ctx.strokeStyle='#ffffff'; ctx.lineWidth=2.5; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(bx-18,by+13); ctx.lineTo(bx+18,by+13); ctx.lineTo(bx+11,by+21); ctx.lineTo(bx-11,by+21);
+    ctx.closePath(); ctx.fillStyle='#4a2c1c'; ctx.fill();
+    otext('YOU',bx,by+46,16,'#ffffff','center'); }
   const q=objective(g);
   text(q?'Next: '+q.text+'   ·   M — close map':'Route complete   ·   M — close map',640,706,22,'#4a2c1c','center');
 }
 function drawStart(){
   ctx.fillStyle='rgba(29,20,32,.45)'; ctx.fillRect(0,0,W,H);
   panel(290,196,700,392);
-  iconBoat(640,222,1.6); text('SALTROAD',640,292,76,'#b03224','center');
+  iconBoat(640,222,1.6); text('SALTWAKE',640,292,76,'#b03224','center');
   text('The sea returned as brine. Sweet water is still scarce.',640,340,24,'#4a2c1c','center',400);
-  text('Sail under the whale ribs, salt island to salt island.',640,382,20,'#6e4026','center',400);
-  text('Follow the white causeway and gold arrows to the beacon.',640,428,21,'#0e6b76','center');
+  text('Sail the channel beside the whale ribs, sand island to sand island.',640,382,20,'#6e4026','center',400);
+  text('Sail the open brine, buoy to buoy, toward the beacon.',640,428,21,'#0e6b76','center');
   const caps=[['W A S D','move / sail'],['SHIFT','run · trim wind'],['E','board · talk · fill'],['DRAG','look around'],['M','map']];
   caps.forEach(([k,label],i)=>{ const x=356+i*142;
     ctx.fillStyle='#fff3d6'; rr(x-58,448,116,38,10); ctx.fill();
@@ -1413,11 +1524,7 @@ function render(){
   buildTerrain();
   buildRoads();
   for (const l of LANDMARKS){ groundShadow(l.x,l.y,240,80); buildLandmark(l); }
-  buildPans();
-  buildBiomes();
-  buildSaltTexture();
-  buildDecor();
-  buildRoadPosts();
+  if (!lookout){ buildPans(); buildBiomes(); buildSaltTexture(); buildDecor(); }
   buildWhale();
   groundShadow(g.boat.x,g.boat.y,245,80);
   if (g.mode==='walk') groundShadow(g.player.x,g.player.y,78,30);
@@ -1428,11 +1535,13 @@ function render(){
   if (g.mode === 'walk'){
     const p = g.player;
     const yaw = Math.hypot(p.vx,p.vy) > 12 ? Math.atan2(p.vy,p.vx) : camYaw;
-    voxelPerson(p.x, p.y, 1.3, '#2b2fd6', p.walk, yaw, true, true);
+    if (lookout) voxelPerson(p.x, p.y, 1.32, '#2b2fd6', 0, camYaw, true, true,
+                             groundH(landmark('spire').x, landmark('spire').y)+638);
+    else voxelPerson(p.x, p.y, 1.12, '#2b2fd6', p.walk, yaw, true, true);
   }
   drawRoute3D();
   if (g.storm.phase === 'storm') buildStormWall(g.storm.x, 1);
-  else if (g.storm.phase === 'warning') buildStormWall(CAM.body.x - 880, 1);
+  else if (g.storm.phase === 'warning') buildStormWall(CAM.body.x - 1550, 0.45);
   scene.sort((a,b) => b.f - a.f);
   for (const item of scene){ FOG_SCALE = item.fogScale; OUTLINE = item.outline; item.fn(); }
   FOG_SCALE = 1; OUTLINE = 0;
@@ -1458,34 +1567,40 @@ function frame(now){
 // Deterministic screenshot states: real game states, posed for the four frames.
 function poseShot(n){
   g.started=true;
-  if (n==='1'){ // side-back profile on open salt: red sail + courier left, teal oasis
-    // ahead-right, Saltspire on the horizon, white storm wall looming in from the west
-    g.mode='sail'; g.boat.x=1190; g.boat.y=2425; g.boat.angle=-0.23;
-    g.boat.vx=Math.cos(-0.23)*640; g.boat.vy=Math.sin(-0.23)*640; // under way, wind caught: wake streaming
-    g.wind={angle:-0.23,trim:0.88,boost:0.95,aligned:true};
+  if (n==='1'){ // boat in the open brine channel SOUTH of the whale island:
+    // red sail on deep blue foreground, gold island + ribcage separated behind
+    // a band of water, buoys/chevrons bending around the island toward Teal Oasis
+    g.mode='sail'; g.boat.x=1980; g.boat.y=2840; g.boat.angle=0;
+    g.boat.vx=640; g.boat.vy=0; // under way, wind caught: wake streaming
+    g.wind={angle:0,trim:0.88,boost:0.95,aligned:true};
     g.player.x=g.boat.x; g.player.y=g.boat.y; g.quest=0; g.jars=0; g.shells=10; g.roses=1; g.dayT=.44;
     g.storm={phase:'warning',timer:18,x:-900};
-    camYaw = camYawTarget = -1.10; camPitch = 0.26; camDist = 940; camFocal = 780;
+    camYaw = camYawTarget = -1.15; camPitch = 0.50; camDist = 1600; camFocal = 700;
   } else if (n==='2'){ // on foot in Port Saffron, talking to Keeper Mina
-    g.mode='walk'; g.player.x=860; g.player.y=2420; g.player.face=1; g.player.vx=0; g.player.vy=0; g.boat.x=1500; g.boat.y=2160; g.boat.angle=-0.5; g.boat.vx=0; g.boat.vy=0;
+    g.mode='walk'; g.player.x=835; g.player.y=2515; g.player.face=1; g.player.vx=0; g.player.vy=0; g.boat.x=1210; g.boat.y=2120; g.boat.angle=-0.5; g.boat.vx=0; g.boat.vy=0;
     g.quest=0; g.shells=10; g.roses=1; g.dayT=.36;
-    camYaw = camYawTarget = -0.72; camPitch = 0.31;
+    camYaw = camYawTarget = -0.78; camPitch = 0.44; camDist = 1180; camFocal = 720;
     g.dialog={name:'Keeper Mina',role:'Harbour keeper',color:'#b6543f',line:'Fill at Teal Oasis, then run for Saltspire. Trim your sail to the wind, courier — the bell will tell you the rest.'};
-  } else if (n==='3'){ // full route map over the voxel world
-    g.mode='sail'; g.boat.x=2050; g.boat.y=2050; g.player.x=2050; g.player.y=2050;
-    g.quest=3; g.jars=2; g.shells=95; g.roses=6; g.mapOpen=true;
-    camYaw = camYawTarget = -0.8;
+  } else if (n==='3'){ // lookout vista: courier on the Saltspire balcony,
+    // standing still, gazing west over brine, sand islands and the whale ribs
+    lookout=true;
+    const sp=landmark('spire');
+    g.mode='walk'; g.player.x=sp.x-152; g.player.y=sp.y-24; g.rosesAt.forEach(r=>r.taken=true); g.player.vx=0; g.player.vy=0;
+    g.boat.x=1180; g.boat.y=2320; g.boat.angle=2.6; g.boat.vx=0; g.boat.vy=0;
+    g.quest=3; g.jars=2; g.shells=95; g.roses=6; g.dayT=.46;
+    g.storm={phase:'calm',timer:150,x:-900};
+    camYaw = camYawTarget = 2.72; camPitch = 0.14; camDist = 760; camFocal = 740;
   } else if (n==='4'){ // salt storm wall at the lighthouse, dusk
-    g.mode='sail'; g.boat.x=3800; g.boat.y=1620; g.boat.angle=-1.12; g.boat.vx=0; g.boat.vy=0;
+    g.mode='sail'; g.boat.x=3880; g.boat.y=1780; g.boat.angle=-1.25; g.boat.vx=0; g.boat.vy=0; // open brine SE of lighthouse, hull clear of sand
     g.player.x=g.boat.x; g.player.y=g.boat.y; g.quest=5; g.jars=1; g.shells=150; g.roses=8; g.dayT=.52;
-    g.storm={phase:'storm',timer:20,x:3900};
-    camYaw = camYawTarget = -1.12; camPitch = 0.34;
+    g.storm={phase:'storm',timer:20,x:3050};
+    camYaw = camYawTarget = -2.25; camPitch = 0.42; camDist = 1320; camFocal = 700;
     toast('SALT STORM — shelter at the lighthouse!');
   }
   g.t=12; if(g.toast) g.toast.until=99;
 }
 if (shot) poseShot(shot);
-window.__saltroad={g,stepGame,interact,objective,poseShot,inputVec,
+window.__saltwake={g,stepGame,interact,objective,poseShot,inputVec,
   getCamYaw:()=>camYaw,setCamYaw:v=>{camYaw=camYawTarget=v;}};
 render();
 requestAnimationFrame(frame);
